@@ -925,6 +925,70 @@ await page.evaluate(() => {
 });
 await page.screenshot({ path: "/opt/cursor/artifacts/image-studio.png" });
 
+await page.click('[data-size="portrait"]');
+await page.click('[data-format="youtube"]');
+await page.waitForFunction(() => {
+  const canvas = document.getElementById("preview");
+  return window.AOG && canvas.width === 3840 && canvas.height === 2160;
+}, null, { timeout: 20000 });
+const locked = await page.evaluate(() => ({
+  youtubeShown: !document.querySelector('[data-size="youtube"]').hidden,
+  landscapeHidden: document.querySelector('[data-size="landscape"]').hidden,
+  spec: document.getElementById("specLine").textContent,
+  jpegHidden: document.getElementById("downloadJpeg").hidden,
+  allHidden: document.getElementById("downloadAll").hidden,
+}));
+check(locked.youtubeShown && locked.landscapeHidden, "YouTube size lock did not replace the LinkedIn sizes");
+check(locked.spec.startsWith("3840 × 2160"), `spec line ${locked.spec}`);
+check(!locked.jpegHidden && locked.allHidden, "JPEG export was not the YouTube action");
+const thumbLayout = await page.evaluate(() => {
+  const layout = window.AOG.getLayout();
+  const clearRight = window.AOG.SETTINGS.youtube.clearRight;
+  const clearBottom = window.AOG.SETTINGS.youtube.clearBottom;
+  const blocked = layout.boxes.filter((box) => box.x + box.w > layout.width - clearRight && box.y + box.h > layout.height - clearBottom);
+  return {
+    w: layout.width,
+    h: layout.height,
+    warnings: layout.warnings,
+    blocked: blocked.map((box) => box.id),
+    headline: layout.drawnHeadline,
+  };
+});
+check(thumbLayout.w === 3840 && thumbLayout.h === 2160, `youtube canvas ${thumbLayout.w}x${thumbLayout.h}`);
+check(thumbLayout.blocked.length === 0, `duration corner has ${thumbLayout.blocked.join(",")}`);
+check(!thumbLayout.warnings.some((item) => /below the minimum/i.test(item)), `youtube type shrank: ${thumbLayout.warnings.join(" | ")}`);
+check(thumbLayout.headline >= 220, `youtube headline ${thumbLayout.headline}`);
+const plainSizes = await page.evaluate(() => window.AOG.exportSizes());
+check(plainSizes.jpeg <= plainSizes.limit && plainSizes.png > 1000, `plain export png ${plainSizes.png} jpeg ${plainSizes.jpeg}`);
+const plainPreview = await page.evaluate(() => {
+  const src = document.getElementById("preview");
+  const copy = document.createElement("canvas");
+  copy.width = 960;
+  copy.height = 540;
+  copy.getContext("2d").drawImage(src, 0, 0, 960, 540);
+  return copy.toDataURL("image/png");
+});
+await writeFile("/opt/cursor/artifacts/youtube-3840x2160.png", Buffer.from(plainPreview.split(",")[1], "base64"));
+await page.setInputFiles("#photoFile", join(root, "photos/engine-cfm56.jpg"));
+await page.waitForFunction(() => window.AOG.getState().useDefaultPhoto === false, null, { timeout: 20000 });
+const photoSizes = await page.evaluate(() => window.AOG.exportSizes());
+check(photoSizes.jpeg <= photoSizes.limit, `photo jpeg ${photoSizes.jpeg} over ${photoSizes.limit}`);
+const photoPreview = await page.evaluate(() => {
+  const src = document.getElementById("preview");
+  const copy = document.createElement("canvas");
+  copy.width = 960;
+  copy.height = 540;
+  copy.getContext("2d").drawImage(src, 0, 0, 960, 540);
+  return copy.toDataURL("image/png");
+});
+await writeFile("/opt/cursor/artifacts/youtube-photo-3840x2160.png", Buffer.from(photoPreview.split(",")[1], "base64"));
+await page.screenshot({ path: "/opt/cursor/artifacts/youtube-studio.png" });
+await page.click('[data-format="insight"]');
+const restoredSize = await page.evaluate(() => window.AOG.getState().size);
+check(restoredSize === "portrait", `size after leaving YouTube was ${restoredSize}`);
+notes.push(`youtube plain png ${plainSizes.png} jpeg ${plainSizes.jpeg} q ${plainSizes.quality}`);
+notes.push(`youtube photo png ${photoSizes.png} jpeg ${photoSizes.jpeg} q ${photoSizes.quality} limit ${photoSizes.limit}`);
+
 check(consoleErrors.length === 0, `console errors: ${consoleErrors.join(" | ")}`);
 check(saved.length === 15, `saved ${saved.length} samples`);
 

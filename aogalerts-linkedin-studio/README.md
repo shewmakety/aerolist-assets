@@ -50,6 +50,12 @@ A valid link is added to the caption on its own line. If that link is already in
 
 Format 07 Image puts an uploaded picture in a card on the right, in the same rounded frame as the video thumbnail, without a play button or a duration badge. The card uses the picture's own shape. Image size is a slider for each canvas size, from 180 px up to the room that is left. That room stops at the signature and the red rail, and it leaves at least 300 px for the text. Zoom and position crop inside the card. The file stays in this browser. Older saved designs load with the designed card width.
 
+## YouTube thumbnail
+
+Format 08 YouTube locks the canvas at 3840 × 2160, the size YouTube recommends for a custom video thumbnail. The LinkedIn sizes come back when you pick another format. The headline is large enough to read at a small preview. An optional photo can sit behind it. The logo stays in the top left, and the signature stays in the bottom left, clear of the corner where YouTube draws the duration badge.
+
+YouTube Help currently allows a 50 MB thumbnail from a phone or a computer ([Add custom thumbnails](https://support.google.com/youtube/answer/72431)). Download JPEG starts at a high quality and steps down until the file is under 50 MB. Download PNG keeps the full image. The line under the buttons shows the file size.
+
 `worker.js` serves the thumbnail route for local Wrangler. The live asset proxy has to allow the same route before its static allowlist. If the route is missing, the studio keeps the card and tells you to upload a photo. Opening this folder with `python3 -m http.server` does not proxy YouTube, so use Wrangler when you want the thumbnail loaded locally.
 
 Each slider starts at the designed gap for the open format and size, so the sample layouts do not change until you move it. Each size stores its own pixel value. A size left at the designed gap stays there, including when you export all 3 sizes. The gap will not let objects overlap or pass the signature or the red rail. Long lines still shrink, and the shrink warning still appears.

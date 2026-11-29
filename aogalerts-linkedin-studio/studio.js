@@ -69,6 +69,7 @@ const SETTINGS = {
     { id: "aog-explained", label: "AOG Explained" },
     { id: "watch", label: "Watch" },
     { id: "in-focus", label: "In Focus" },
+    { id: "episode", label: "Episode 04" },
   ],
   icons: [
     ["plane", "Plane"],
@@ -110,11 +111,21 @@ const SETTINGS = {
       support: { min: 26, max: 32, def: 28 },
       numberSize: 300, sourceSize: 18, badgeSize: 13, triangle: 300, play: 168,
     },
+    youtube: {
+      key: "youtube", w: 3840, h: 2160,
+      marginX: 150, marginTop: 120, marginBottom: 120,
+      logo: 210, tag: 64, signature: 52, rail: 16,
+      headline: { min: 220, max: 460, def: 340 },
+      headlineCompact: { min: 220, max: 460, def: 340 },
+      support: { min: 48, max: 88, def: 64 },
+      numberSize: 300, sourceSize: 18, badgeSize: 13, triangle: 300, play: 128,
+    },
   },
   spacing: {
     landscape: { logo: 26, tag: 14, afterHead: 14, afterSupport: 16, textWidth: 760, cardGap: 32 },
     square: { logo: 32, tag: 16, afterHead: 16, afterSupport: 18, textWidth: 920, cardGap: 16 },
     portrait: { logo: 40, tag: 18, afterHead: 18, afterSupport: 20, textWidth: 920, cardGap: 22 },
+    youtube: { logo: 56, tag: 40, afterHead: 36, afterSupport: 28, textWidth: 2200, cardGap: 32 },
     formats: {
       insight: { landscape: { logo: 48 }, square: { logo: 60 }, portrait: { logo: 72 } },
       announcement: {
@@ -179,8 +190,8 @@ const SETTINGS = {
   // One control per vertical gap. sizes limits a control to those canvases.
   // above/below are the box ids the gap sits between.
   gapCatalog: [
-    { key: "labelToHeadline", label: "Label To Headline", formats: ["announcement", "insight", "story", "educational", "video", "image"], above: "tag", below: "headline" },
-    { key: "headlineToSupport", label: "Headline To Supporting", formats: ["announcement", "insight", "story", "video", "image"], above: "headline", below: "support" },
+    { key: "labelToHeadline", label: "Label To Headline", formats: ["announcement", "insight", "story", "educational", "video", "image", "youtube"], above: "tag", below: "headline" },
+    { key: "headlineToSupport", label: "Headline To Supporting", formats: ["announcement", "insight", "story", "video", "image", "youtube"], above: "headline", below: "support" },
     { key: "supportToCta", label: "Supporting To CTA Line", formats: ["announcement"], above: "support", below: "cta" },
     { key: "labelToFigure", label: "Label To Figure", formats: ["statistic"], above: "tag", below: "number" },
     { key: "figureToStatement", label: "Figure To Statement", formats: ["statistic"], sizes: ["square", "portrait"], above: "number", below: "statement" },
@@ -198,6 +209,7 @@ const SETTINGS = {
     educational: { label: "Educational", headline: true, support: false, cta: false, photo: false, statistic: false, steps: true, backgrounds: ["paper", "white", "navy"], supportSizeLabel: "Card text size" },
     video: { label: "Video", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, video: true, backgrounds: null },
     image: { label: "Image", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, image: true, backgrounds: null },
+    youtube: { label: "YouTube", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, youtubeThumb: true, backgrounds: null },
   },
   // Same-origin thumbnail route. worker.js and the live asset proxy both serve it.
   // img.youtube.com is cross-origin and would taint the canvas, so the page never requests it.
@@ -216,6 +228,14 @@ const SETTINGS = {
     wrongHost: "That link is not a YouTube URL. Use a watch, youtu.be, Shorts, or embed link.",
     missingId: "That YouTube link has no video id. Use a watch, youtu.be, Shorts, or embed link.",
     badId: "That video id is not valid. YouTube video ids are 11 characters.",
+    // YouTube Help, checked 29 Nov 2026: 50 MB for a video thumbnail from a phone or a computer.
+    // https://support.google.com/youtube/answer/72431
+    uploadBytes: 50 * 1024 * 1024,
+    clearRight: 780,
+    clearBottom: 420,
+    jpegStart: 0.92,
+    jpegStep: 0.06,
+    jpegFloor: 0.5,
   },
   samples: {
     announcement: {
@@ -300,6 +320,16 @@ const SETTINGS = {
         portrait: { zoom: 1, x: 50, y: 50 },
       },
     },
+    youtube: {
+      seriesId: "episode",
+      background: "navy",
+      fade: 64,
+      headline: "Back in the *air*",
+      support: "One part. The crew is already moving.",
+      crops: {
+        youtube: { zoom: 1.08, x: 68, y: 46 },
+      },
+    },
   },
 };
 
@@ -308,6 +338,20 @@ const assets = {};
 let scratch = null;
 let lastLayout = null;
 const OBJECT_GAP_KEYS = SETTINGS.gapCatalog.map((item) => item.key);
+const SIZE_KEYS = ["landscape", "square", "portrait", "youtube"];
+
+function freshSizeMap() {
+  const out = {};
+  SIZE_KEYS.forEach((key) => { out[key] = null; });
+  return out;
+}
+
+function freshObjectGaps() {
+  const out = {};
+  OBJECT_GAP_KEYS.forEach((key) => { out[key] = freshSizeMap(); });
+  return out;
+}
+
 let state = blankState();
 
 function blankState() {
@@ -353,8 +397,8 @@ function blankState() {
     youtubeError: "",
     showDuration: false,
     duration: "",
-    logoLabelSpacing: { landscape: null, square: null, portrait: null },
-    imageWidth: { landscape: null, square: null, portrait: null },
+    logoLabelSpacing: freshSizeMap(),
+    imageWidth: freshSizeMap(),
     objectGaps: freshObjectGaps(),
   };
 }
@@ -377,20 +421,10 @@ function gapFor(view) {
 
 const GAP_CLAMP_WARNING = "Spacing was reduced so the text stays inside the layout.";
 
-function freshSizeMap() {
-  return { landscape: null, square: null, portrait: null };
-}
-
-function freshObjectGaps() {
-  const out = {};
-  OBJECT_GAP_KEYS.forEach((key) => { out[key] = freshSizeMap(); });
-  return out;
-}
-
 function normalizeSizeMap(value, limits) {
   const out = freshSizeMap();
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
-  ["landscape", "square", "portrait"].forEach((key) => {
+  SIZE_KEYS.forEach((key) => {
     if (value[key] == null || value[key] === "") return;
     const n = Number(value[key]);
     if (Number.isFinite(n)) out[key] = clamp(Math.round(n), limits.min, limits.max);
@@ -567,14 +601,14 @@ function textAt(view, id, text, x, y, maxW, maxLines, maxHeight, range, theme, r
 const SPACING_CLAMP_WARNING = "Logo to label spacing was reduced so the text stays above the signature.";
 
 function freshLabelSpacing() {
-  return { landscape: null, square: null, portrait: null };
+  return freshSizeMap();
 }
 
 function normalizeLabelSpacing(value) {
   const out = freshLabelSpacing();
   const limits = SETTINGS.logoLabelSpacing;
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
-  ["landscape", "square", "portrait"].forEach((key) => {
+  SIZE_KEYS.forEach((key) => {
     if (value[key] == null || value[key] === "") return;
     const n = Number(value[key]);
     if (Number.isFinite(n)) out[key] = clamp(Math.round(n), limits.min, limits.max);
@@ -614,7 +648,7 @@ function textOverflowPx(layout) {
 }
 
 function isDark(view) {
-  if (view.format === "announcement" || view.format === "story" || view.format === "video" || view.format === "image") return true;
+  if (view.format === "announcement" || view.format === "story" || view.format === "video" || view.format === "image" || view.format === "youtube") return true;
   return view.background === "navy";
 }
 
@@ -2222,6 +2256,68 @@ function paintImageCard(ctx, view, out) {
   out.boxes.push({ id: "image", role: "text", x: frame.x, y: frame.y, w: frame.w, h: frame.h });
 }
 
+function paintYoutubePhoto(ctx, view) {
+  const S = view.size;
+  if (!view.photo) {
+    ctx.fillStyle = SETTINGS.brand.red;
+    const x = S.w - SETTINGS.youtube.clearRight - 80;
+    ctx.fillRect(x, 0, S.w - x, S.h - S.rail - SETTINGS.youtube.clearBottom);
+    return;
+  }
+  drawCover(ctx, view.photo, 0, 0, S.w, S.h, view.photoZoom, view.photoX, view.photoY);
+  const t = clamp(view.fade, 0, 100) / 100;
+  const navy = SETTINGS.brand.navy;
+  const g = ctx.createLinearGradient(0, 0, S.w * (0.78 + t * 0.16), 0);
+  g.addColorStop(0, rgba(navy, 0.92));
+  g.addColorStop(0.46, rgba(navy, 0.72));
+  g.addColorStop(0.7, rgba(navy, 0.22));
+  g.addColorStop(1, rgba(navy, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S.w, S.h);
+}
+
+function drawSignatureLeft(ctx, view, theme, out) {
+  const S = view.size;
+  const size = S.signature;
+  ctx.font = `800 ${size}px ${SETTINGS.fonts.family}`;
+  const label = SETTINGS.rules.signatureText;
+  const textWidth = measureTracked(ctx, label, 0);
+  const mark = size * SETTINGS.rules.signatureMark;
+  const gap = Math.round(size * 0.42);
+  const probe = ctx.measureText(label);
+  const ascent = probe.actualBoundingBoxAscent || size * 0.78;
+  const descent = probe.actualBoundingBoxDescent || size * 0.22;
+  const x = S.marginX;
+  const baseline = S.h - S.rail - 36 - descent;
+  const top = baseline - ascent;
+  ctx.fillStyle = SETTINGS.brand.red;
+  ctx.fillRect(x, top + (ascent - mark) / 2, mark, mark);
+  ctx.font = `800 ${size}px ${SETTINGS.fonts.family}`;
+  ctx.fillStyle = theme.signature;
+  ctx.textBaseline = "alphabetic";
+  drawTracked(ctx, label, x + mark + gap, baseline, 0);
+  out.boxes.push({ id: "signature", role: "signature", x, y: top, w: mark + gap + textWidth, h: ascent + descent });
+}
+
+function paintYoutube(ctx, view, theme, out, bodyBottom) {
+  const S = view.size;
+  const gap = gapFor(view);
+  const rules = SETTINGS.rules;
+  const range = headlineRange(view.format, view.sizeKey);
+  const x = S.marginX;
+  const maxW = Math.min(gap.textWidth, S.w - S.marginX - SETTINGS.youtube.clearRight - 48);
+  const gapPx = view.resolvedLabelGap == null ? gap.logo : view.resolvedLabelGap;
+  const tagGap = gapIsSet(view, "labelToHeadline") ? chosenGap(view, "labelToHeadline", gap.tag) : gap.tag;
+  const headGap = gapIsSet(view, "headlineToSupport") ? chosenGap(view, "headlineToSupport", gap.afterHead) : gap.afterHead;
+  let y = S.marginTop + S.logo + gapPx;
+  const tag = drawTag(ctx, view.series, x, y, S.tag, maxW, out);
+  y = tag.bottom + tagGap;
+  const head = renderText(ctx, out, textSpec(view, "headline", view.headline, x, y, maxW, 3, Math.max(range.min, bodyBottom - y), range, theme, rules));
+  y = head.bottom + (String(view.support || "").trim() ? headGap : 0);
+  renderText(ctx, out, textSpec(view, "support", view.support, x, y, Math.min(maxW, 1900), 2, Math.max(12, bodyBottom - y), S.support, theme, rules, false));
+  drawSignatureLeft(ctx, view, theme, out);
+}
+
 function paintImage(ctx, view, theme, out, bodyBottom) {
   const S = view.size;
   const gap = gapFor(view);
@@ -2277,6 +2373,7 @@ function paintFrame(canvas, view) {
   if (view.format === "story") paintStoryPhoto(ctx, view);
   if (view.format === "video") paintVideoCard(ctx, view, out);
   if (view.format === "image") paintImageCard(ctx, view, out);
+  if (view.format === "youtube") paintYoutubePhoto(ctx, view);
   if (view.format === "statistic") paintWatermark(ctx, view, theme);
   if (view.format === "insight") paintTriangle(ctx, view, theme);
   drawLogo(ctx, view);
@@ -2292,11 +2389,12 @@ function paintFrame(canvas, view) {
   if (drawView.format === "story") paintStory(ctx, drawView, theme, out, footer.bodyBottom);
   if (drawView.format === "video") paintVideo(ctx, drawView, theme, out, footer.bodyBottom);
   if (drawView.format === "image") paintImage(ctx, drawView, theme, out, footer.bodyBottom);
+  if (drawView.format === "youtube") paintYoutube(ctx, drawView, theme, out, S.h - S.rail - S.marginBottom - S.signature - 48);
   if (drawView.format === "educational") paintEducational(ctx, drawView, theme, out, footer.bodyBottom);
   if (footer.sourcePlan && gapIsSet(drawView, "contextToSource")) {
     placeContextSource(ctx, drawView, theme, out, footer.sourcePlan);
   }
-  footer.draw();
+  if (view.format !== "youtube") footer.draw();
   drawRail(ctx, view);
   const range = headlineRange(view.format, view.sizeKey);
   const tag = out.boxes.find((box) => box.id === "tag");
@@ -2459,6 +2557,7 @@ function designedLabelGap(sizeKey) {
     || state.format === "educational"
     || state.format === "video"
     || state.format === "image"
+    || state.format === "youtube"
     || (state.format === "announcement" && key === "landscape");
   const view = buildView(key);
   if (fixed) return gapFor(view).logo;
@@ -2651,6 +2750,12 @@ function applyDefaultCrop() {
 
 function loadSample(format, sizeKey) {
   const sample = SETTINGS.samples[format];
+  if (format === "youtube") {
+    if (state.size !== "youtube") state.linkedInSize = state.size;
+    sizeKey = "youtube";
+  } else if (sizeKey === "youtube" || state.size === "youtube") {
+    sizeKey = state.linkedInSize && state.linkedInSize !== "youtube" ? state.linkedInSize : "landscape";
+  }
   state.format = format;
   state.size = sizeKey || state.size;
   state.seriesPreset = sample.seriesId;
@@ -2689,7 +2794,16 @@ function syncUI() {
     btn.setAttribute("aria-pressed", String(btn.dataset.format === state.format));
   });
   document.querySelectorAll("[data-size]").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.size === state.size));
+    const locked = state.format === "youtube";
+    if (btn.dataset.size === "youtube") {
+      btn.hidden = !locked;
+      btn.disabled = true;
+      btn.setAttribute("aria-pressed", locked ? "true" : "false");
+      return;
+    }
+    btn.hidden = locked;
+    btn.disabled = locked;
+    btn.setAttribute("aria-pressed", String(!locked && btn.dataset.size === state.size));
   });
   $("seriesPreset").value = state.seriesPreset;
   $("series").value = state.series;
@@ -2742,8 +2856,11 @@ function syncUI() {
   if ($("fadeField")) $("fadeField").hidden = Boolean(spec.image);
   if ($("imageSizeField")) $("imageSizeField").hidden = !spec.image;
   if ($("removePhoto")) {
-    $("removePhoto").textContent = spec.image ? "Remove image" : spec.video ? "Use the YouTube thumbnail" : "Use the default photo";
+    $("removePhoto").textContent = spec.youtubeThumb ? "Remove photo" : spec.image ? "Remove image" : spec.video ? "Use the YouTube thumbnail" : "Use the default photo";
   }
+  if ($("downloadAll")) $("downloadAll").hidden = Boolean(spec.youtubeThumb);
+  if ($("downloadJpeg")) $("downloadJpeg").hidden = !spec.youtubeThumb;
+  if ($("youtubeSizeNote")) $("youtubeSizeNote").hidden = !spec.youtubeThumb;
   $("headlineSizeLabel").textContent = spec.headlineSizeLabel || "Headline size";
   $("supportSizeLabel").textContent = spec.supportSizeLabel || "Supporting size";
   updateOutputs();
@@ -2842,6 +2959,7 @@ function readForm(event) {
 }
 
 function onSize(size) {
+  if (state.format === "youtube" || size === "youtube") return;
   const oldRange = headlineRange(state.format, state.size);
   const oldSupport = SETTINGS.sizes[state.size].support;
   const headWasDefault = state.headlineSize === oldRange.def;
@@ -2886,11 +3004,7 @@ function snapshot() {
     youtubeUrl: state.youtubeUrl || "",
     showDuration: Boolean(state.showDuration),
     duration: state.duration || "",
-    logoLabelSpacing: {
-      landscape: state.logoLabelSpacing.landscape,
-      square: state.logoLabelSpacing.square,
-      portrait: state.logoLabelSpacing.portrait,
-    },
+    logoLabelSpacing: normalizeLabelSpacing(state.logoLabelSpacing),
     imageWidth: normalizeSizeMap(state.imageWidth, { min: SETTINGS.imageCard.minWidth, max: SETTINGS.imageCard.maxWidth }),
     objectGaps: normalizeObjectGaps(state.objectGaps),
   };
@@ -3038,6 +3152,34 @@ function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+}
+
+function showExportSize(text) {
+  const node = $("exportSize");
+  if (!node) return;
+  node.hidden = !text;
+  node.textContent = text || "";
+}
+
+function canvasBlobTyped(canvas, type, quality) {
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
+}
+
+async function jpegUnderLimit(canvas) {
+  const limit = SETTINGS.youtube.uploadBytes;
+  let quality = SETTINGS.youtube.jpegStart;
+  let blob = await canvasBlobTyped(canvas, "image/jpeg", quality);
+  while (blob && blob.size > limit && quality > SETTINGS.youtube.jpegFloor + 0.001) {
+    quality = Math.round((quality - SETTINGS.youtube.jpegStep) * 100) / 100;
+    blob = await canvasBlobTyped(canvas, "image/jpeg", quality);
+  }
+  return { blob, quality };
+}
+
 async function exportPNG(sizeKey) {
   const key = sizeKey || state.size;
   const canvas = key === state.size ? $("preview") : document.createElement("canvas");
@@ -3125,7 +3267,9 @@ function bindUI() {
       reader.onerror = () => reject(reader.error);
       reader.readAsDataURL(file);
     });
-    state.photoData = await compressImage(data, 2000, 0.86);
+    const edge = state.format === "youtube" ? 3840 : 2000;
+    const quality = state.format === "youtube" ? 0.92 : 0.86;
+    state.photoData = await compressImage(data, edge, quality);
     state.photoImg = await loadImage(state.photoData);
     state.useDefaultPhoto = false;
     renderNow();
@@ -3142,6 +3286,16 @@ function bindUI() {
   $("download").addEventListener("click", async () => {
     const file = await exportPNG(state.size);
     downloadBlob(file.blob, file.name);
+    if (state.format === "youtube") showExportSize("PNG " + formatBytes(file.blob.size) + ".");
+  });
+  $("downloadJpeg").addEventListener("click", async () => {
+    renderNow();
+    const canvas = $("preview");
+    const file = await jpegUnderLimit(canvas);
+    const name = pngName(state.format, state.size).replace(/\.png$/, ".jpg");
+    downloadBlob(file.blob, name);
+    const limit = formatBytes(SETTINGS.youtube.uploadBytes);
+    showExportSize("JPEG " + formatBytes(file.blob.size) + " at quality " + file.quality.toFixed(2) + ". YouTube's limit is " + limit + ".");
   });
   $("downloadAll").addEventListener("click", async () => {
     for (const key of ["landscape", "square", "portrait"]) {
@@ -3303,6 +3457,20 @@ window.AOG = {
     const file = await exportPNG(sizeKey || state.size);
     const canvas = file.canvas;
     return canvas.toDataURL("image/png");
+  },
+  async exportSizes() {
+    renderNow();
+    const canvas = $("preview");
+    const png = await canvasBlob(canvas);
+    const jpeg = await jpegUnderLimit(canvas);
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      png: png.size,
+      jpeg: jpeg.blob.size,
+      quality: jpeg.quality,
+      limit: SETTINGS.youtube.uploadBytes,
+    };
   },
   layoutFor(sizeKey) {
     const canvas = document.createElement("canvas");
