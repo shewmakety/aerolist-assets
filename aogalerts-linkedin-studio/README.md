@@ -18,7 +18,7 @@ Then visit http://localhost:8080/. A local server is required so the canvas can 
 2. Pick a size: 1200x628, 1080x1080, or 1080x1350.
 3. Edit the series label, headline, and the fields for that format. Wrap one phrase in `*asterisks*` to paint it red.
 4. Move the size sliders, the Layout spacing sliders, background, photo crop, and fade only where the format allows them.
-5. Download PNG, or use Export All 3 Sizes. Filenames look like `aogalerts_announcement_1200x628_20261124.png`.
+5. Download PNG, or Download JPEG. The JPEG quality slider runs from 0.50 to 0.95 and starts at 0.85. The line under the buttons shows the PNG and JPEG file sizes. Filenames share one base, such as `aogalerts_announcement_1200x628_20261124.png` and `.jpg`.
 6. Save a named design in this browser, or export and import a JSON file. The caption box is for the LinkedIn post text. It has a 3,000 character counter and a copy button. Nothing is sent to a server.
 
 Default photos need a photographer credit if you post them. See CREDITS.md. The statistic sample ships with an Example Data badge. Turn that off when the figure is real, and keep a source line. An empty source shows a warning.
@@ -54,7 +54,7 @@ Format 07 Image puts an uploaded picture in a card on the right, in the same rou
 
 Format 08 YouTube locks the canvas at 3840 × 2160, the size YouTube recommends for a custom video thumbnail. The LinkedIn sizes come back when you pick another format. The headline is large enough to read at a small preview. An optional photo can sit behind it. The logo stays in the top left, and the signature stays in the bottom left, clear of the corner where YouTube draws the duration badge.
 
-YouTube Help currently allows a 50 MB thumbnail from a phone or a computer ([Add custom thumbnails](https://support.google.com/youtube/answer/72431)). Download JPEG starts at a high quality and steps down until the file is under 50 MB. Download PNG keeps the full image. The line under the buttons shows the file size.
+YouTube Help currently allows a 50 MB thumbnail from a phone or a computer ([Add custom thumbnails](https://support.google.com/youtube/answer/72431)). Download JPEG uses the same quality slider as the other formats. If that file is over 50 MB, the quality steps down until it fits. Download PNG keeps the full image. The line under the buttons shows both file sizes.
 
 `worker.js` serves the thumbnail route for local Wrangler. The live asset proxy has to allow the same route before its static allowlist. If the route is missing, the studio keeps the card and tells you to upload a photo. Opening this folder with `python3 -m http.server` does not proxy YouTube, so use Wrangler when you want the thumbnail loaded locally.
 

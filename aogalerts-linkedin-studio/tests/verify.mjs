@@ -137,6 +137,59 @@ await page.waitForFunction(() => window.AOG && window.AOG.ready, null, { timeout
 const brandLeak = await page.evaluate(() => document.body.innerText.toLowerCase().includes("aerolist"));
 check(!brandLeak, "Aerolist brand text appeared in the studio");
 
+const jpegUi = await page.evaluate(async () => {
+  const button = document.getElementById("downloadJpeg");
+  const input = document.getElementById("jpegQuality");
+  const formats = ["announcement", "statistic", "insight", "story", "educational", "video", "image", "youtube"];
+  const hidden = [];
+  formats.forEach((format) => {
+    window.AOG.loadSample(format, format === "youtube" ? "youtube" : "landscape");
+    if (button.hidden) hidden.push(format);
+  });
+  window.AOG.loadSample("announcement", "landscape");
+  const sizes = await window.AOG.exportSizes();
+  input.value = "0.7";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const saved = window.AOG.getState().jpegQuality;
+  const probes = await window.AOG.jpegProbes();
+  input.value = "0.85";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  return {
+    hidden,
+    type: input.type,
+    min: Number(input.min),
+    max: Number(input.max),
+    step: Number(input.step),
+    readout: document.getElementById("jpegQualityOut").textContent,
+    numberBox: Boolean(document.getElementById("jpegQualityNum")),
+    sizes,
+    saved,
+    probes,
+    pngName: window.AOG.pngName("announcement", "landscape"),
+  };
+});
+check(jpegUi.hidden.length === 0, `JPEG button hidden on ${jpegUi.hidden.join(",")}`);
+check(jpegUi.type === "range" && !jpegUi.numberBox, "JPEG quality is not a range slider");
+check(jpegUi.min === 0.5 && jpegUi.max === 0.95 && jpegUi.step === 0.01, `JPEG range ${jpegUi.min}-${jpegUi.max} step ${jpegUi.step}`);
+check(jpegUi.readout === "0.85" && !/px/.test(jpegUi.readout), `JPEG readout ${jpegUi.readout}`);
+check(jpegUi.saved === 0.7, `saved JPEG quality ${jpegUi.saved}`);
+check(jpegUi.sizes.quality === 0.85 && jpegUi.sizes.jpeg > 1000 && jpegUi.sizes.jpeg < jpegUi.sizes.png, `announcement jpeg ${jpegUi.sizes.jpeg} png ${jpegUi.sizes.png} q ${jpegUi.sizes.quality}`);
+check(jpegUi.sizes.name === jpegUi.pngName.replace(/\.png$/, ".jpg"), `jpeg name ${jpegUi.sizes.name}`);
+const navy = jpegUi.probes.corner;
+const navyDistance = Math.abs(navy[0] - 9) + Math.abs(navy[1] - 29) + Math.abs(navy[2] - 59);
+const blackDistance = navy[0] + navy[1] + navy[2];
+check(navyDistance < 36 && navyDistance < blackDistance, `transparent JPEG pixel ${navy.join(",")}`);
+check(jpegUi.probes.white[0] > 240 && jpegUi.probes.white[1] > 240 && jpegUi.probes.white[2] > 240, `white JPEG pixel ${jpegUi.probes.white.join(",")}`);
+check(jpegUi.probes.stepRequested === 0.95 && jpegUi.probes.stepQuality < jpegUi.probes.stepRequested && jpegUi.probes.stepQuality >= jpegUi.probes.floor, `step-down ${jpegUi.probes.stepQuality} from ${jpegUi.probes.stepRequested} (${jpegUi.probes.stepBytes} bytes)`);
+check(jpegUi.probes.stepBytes <= 800 || jpegUi.probes.stepQuality === jpegUi.probes.floor, `step-down stopped at ${jpegUi.probes.stepQuality} with ${jpegUi.probes.stepBytes} bytes`);
+notes.push(`announcement 1200x628 png ${jpegUi.sizes.png} jpeg ${jpegUi.sizes.jpeg} q ${jpegUi.sizes.quality}`);
+await page.waitForFunction(() => {
+  const text = document.getElementById("exportSize").textContent;
+  return text.includes("PNG ") && text.includes("JPEG ") && text.includes("0.85");
+}, null, { timeout: 15000 });
+await page.evaluate(() => document.getElementById("download").scrollIntoView({ block: "center" }));
+await page.screenshot({ path: "/opt/cursor/artifacts/jpeg-controls.png" });
+
 await mkdir(sampleDir, { recursive: true });
 const saved = [];
 const priorBytes = {};
@@ -382,13 +435,19 @@ await page.evaluate(() => {
   window.AOG.importDesignsJSON(JSON.stringify(old));
 });
 await page.selectOption("#savedDesigns", { label: "Old Design" });
+await page.evaluate(() => {
+  const input = document.getElementById("jpegQuality");
+  input.value = "0.62";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
 await page.click("#loadDesign");
 await page.waitForFunction(() => document.getElementById("headline").value === "Old headline stays at the designed gap");
 const oldLoaded = await page.evaluate(() => {
   const state = window.AOG.getState();
   const layout = window.AOG.getLayout();
-  return { spacing: state.logoLabelSpacing, gap: layout.logoLabelGap };
+  return { spacing: state.logoLabelSpacing, gap: layout.logoLabelGap, jpegQuality: state.jpegQuality, readout: document.getElementById("jpegQualityOut").textContent };
 });
+check(oldLoaded.jpegQuality === 0.85 && oldLoaded.readout === "0.85", `old JSON jpeg quality ${oldLoaded.jpegQuality} readout ${oldLoaded.readout}`);
 check(oldLoaded.spacing.landscape == null && oldLoaded.spacing.square == null && oldLoaded.spacing.portrait == null, "old JSON did not load the designed spacing");
 const oldGaps = await page.evaluate(() => window.AOG.getState().objectGaps);
 Object.keys(oldGaps).forEach((key) => {
@@ -850,6 +909,13 @@ for (const size of ["landscape", "square", "portrait"]) {
   await page.evaluate((size) => window.AOG.loadSample("image", size), size);
   await page.setInputFiles("#photoFile", join(root, "photos/engine-cfm56.jpg"));
   await page.waitForFunction(() => window.AOG.getState().useDefaultPhoto === false, null, { timeout: 20000 });
+  if (size === "landscape") {
+    const imageFile = await page.evaluate(() => window.AOG.exportSizes());
+    notes.push(`image engine 1200x628 png ${imageFile.png} jpeg ${imageFile.jpeg} q ${imageFile.quality}`);
+    check(imageFile.width === 1200 && imageFile.height === 628, `image export ${imageFile.width}x${imageFile.height}`);
+    check(imageFile.quality === 0.85 && imageFile.jpeg > 1000 && imageFile.jpeg < imageFile.png, `image jpeg ${imageFile.jpeg} png ${imageFile.png}`);
+    check(imageFile.name.endsWith(".jpg") && imageFile.name.includes("1200x628"), `image jpeg name ${imageFile.name}`);
+  }
   const bounds = await page.evaluate(() => {
     const input = document.getElementById("imageWidth");
     const readout = document.getElementById("imageWidthOut").textContent;
@@ -1002,6 +1068,7 @@ check(youtubeSpacing.label.head > youtubeSpacing.headBefore + 40 && Math.abs(you
 check(youtubeSpacing.supporting.support > youtubeSpacing.supportBefore + 40 && Math.abs(youtubeSpacing.supporting.head - youtubeSpacing.designed.head) < 1, "headline-to-supporting did not move");
 const plainSizes = await page.evaluate(() => window.AOG.exportSizes());
 check(plainSizes.jpeg <= plainSizes.limit && plainSizes.png > 1000, `plain export png ${plainSizes.png} jpeg ${plainSizes.jpeg}`);
+check(plainSizes.quality === 0.85 && plainSizes.name.endsWith(".jpg"), `plain jpeg q ${plainSizes.quality} name ${plainSizes.name}`);
 const plainPreview = await page.evaluate(() => {
   const src = document.getElementById("preview");
   const copy = document.createElement("canvas");
@@ -1015,6 +1082,7 @@ await page.setInputFiles("#photoFile", join(root, "photos/engine-cfm56.jpg"));
 await page.waitForFunction(() => window.AOG.getState().useDefaultPhoto === false, null, { timeout: 20000 });
 const photoSizes = await page.evaluate(() => window.AOG.exportSizes());
 check(photoSizes.jpeg <= photoSizes.limit, `photo jpeg ${photoSizes.jpeg} over ${photoSizes.limit}`);
+check(photoSizes.quality === 0.85 && photoSizes.width === 3840 && photoSizes.height === 2160, `photo jpeg q ${photoSizes.quality} ${photoSizes.width}x${photoSizes.height}`);
 const photoPreview = await page.evaluate(() => {
   const src = document.getElementById("preview");
   const copy = document.createElement("canvas");

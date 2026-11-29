@@ -230,12 +230,22 @@ const SETTINGS = {
     badId: "That video id is not valid. YouTube video ids are 11 characters.",
     // YouTube Help, checked 29 Nov 2026: 50 MB for a video thumbnail from a phone or a computer.
     // https://support.google.com/youtube/answer/72431
+    // The shared JPEG slider is the starting quality. If the file is still over
+    // uploadBytes, it steps down by jpegStep until it fits or reaches jpegFloor.
     uploadBytes: 50 * 1024 * 1024,
     clearRight: 780,
     clearBottom: 420,
-    jpegStart: 0.92,
     jpegStep: 0.06,
     jpegFloor: 0.5,
+  },
+  // One JPEG quality for every format. Saved designs remember it.
+  // A design with no jpegQuality keeps this default. The preview PNG is not encoded.
+  jpeg: {
+    def: 0.85,
+    min: 0.5,
+    max: 0.95,
+    step: 0.01,
+    estimateMs: 400,
   },
   samples: {
     announcement: {
@@ -400,6 +410,7 @@ function blankState() {
     logoLabelSpacing: freshSizeMap(),
     imageWidth: freshSizeMap(),
     objectGaps: freshObjectGaps(),
+    jpegQuality: SETTINGS.jpeg.def,
   };
 }
 
@@ -2602,6 +2613,8 @@ function renderNow() {
   }
   fitPreview();
   showWarnings(lastLayout.warnings || []);
+  exportSerial += 1;
+  exportPngCache = null;
   const S = SETTINGS.sizes[state.size];
   $("specLine").textContent = `${S.w} × ${S.h} · ${SETTINGS.formats[state.format].label}`;
   $("preview").setAttribute("aria-label", `${SETTINGS.formats[state.format].label} preview, ${S.w} by ${S.h}`);
@@ -2631,6 +2644,7 @@ function renderNow() {
     status.classList.remove("warn");
   }
   updateOutputs();
+  scheduleExportEstimate();
 }
 
 function videoPhotoNote() {
@@ -2685,6 +2699,17 @@ function updateOutputs() {
   spacing.max = String(sliderMax);
   spacingOut.textContent = shown + " px";
   spacing.value = String(shown);
+  const jpeg = $("jpegQuality");
+  const jpegOut = $("jpegQualityOut");
+  if (jpeg && jpegOut) {
+    const quality = normalizeJpegQuality(state.jpegQuality);
+    state.jpegQuality = quality;
+    jpeg.min = String(SETTINGS.jpeg.min);
+    jpeg.max = String(SETTINGS.jpeg.max);
+    jpeg.step = String(SETTINGS.jpeg.step);
+    if (document.activeElement !== jpeg) jpeg.value = quality.toFixed(2);
+    jpegOut.textContent = quality.toFixed(2);
+  }
   updateGapControls();
   updateImageWidth();
 }
@@ -2865,7 +2890,7 @@ function syncUI() {
     $("removePhoto").textContent = spec.youtubeThumb ? "Remove photo" : spec.image ? "Remove image" : spec.video ? "Use the YouTube thumbnail" : "Use the default photo";
   }
   if ($("downloadAll")) $("downloadAll").hidden = Boolean(spec.youtubeThumb);
-  if ($("downloadJpeg")) $("downloadJpeg").hidden = !spec.youtubeThumb;
+  if ($("downloadJpeg")) $("downloadJpeg").hidden = false;
   if ($("youtubeSizeNote")) $("youtubeSizeNote").hidden = !spec.youtubeThumb;
   $("headlineSizeLabel").textContent = spec.headlineSizeLabel || "Headline size";
   $("supportSizeLabel").textContent = spec.supportSizeLabel || "Supporting size";
@@ -3013,6 +3038,7 @@ function snapshot() {
     logoLabelSpacing: normalizeLabelSpacing(state.logoLabelSpacing),
     imageWidth: normalizeSizeMap(state.imageWidth, { min: SETTINGS.imageCard.minWidth, max: SETTINGS.imageCard.maxWidth }),
     objectGaps: normalizeObjectGaps(state.objectGaps),
+    jpegQuality: normalizeJpegQuality(state.jpegQuality),
   };
 }
 
@@ -3105,6 +3131,7 @@ async function applyDesign(design) {
   next.logoLabelSpacing = normalizeLabelSpacing(design && design.logoLabelSpacing);
   next.imageWidth = normalizeSizeMap(design && design.imageWidth, { min: SETTINGS.imageCard.minWidth, max: SETTINGS.imageCard.maxWidth });
   next.objectGaps = normalizeObjectGaps(design && design.objectGaps);
+  next.jpegQuality = normalizeJpegQuality(design && design.jpegQuality);
   next.steps = (design.steps || next.steps).map((step) => ({ ...step }));
   next.photoImg = null;
   next.youtubeUrl = typeof design.youtubeUrl === "string" ? design.youtubeUrl : "";
@@ -3143,6 +3170,16 @@ function pngName(format, sizeKey, date) {
   return `aogalerts_${format}_${S.w}x${S.h}_${stamp(date)}.png`;
 }
 
+function jpegName(format, sizeKey, date) {
+  return pngName(format, sizeKey, date).replace(/\.png$/, ".jpg");
+}
+
+function normalizeJpegQuality(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return SETTINGS.jpeg.def;
+  return clamp(Math.round(n * 100) / 100, SETTINGS.jpeg.min, SETTINGS.jpeg.max);
+}
+
 function canvasBlob(canvas) {
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/png"));
 }
@@ -3175,15 +3212,87 @@ function canvasBlobTyped(canvas, type, quality) {
   return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), type, quality));
 }
 
-async function jpegUnderLimit(canvas) {
-  const limit = SETTINGS.youtube.uploadBytes;
-  let quality = SETTINGS.youtube.jpegStart;
-  let blob = await canvasBlobTyped(canvas, "image/jpeg", quality);
-  while (blob && blob.size > limit && quality > SETTINGS.youtube.jpegFloor + 0.001) {
-    quality = Math.round((quality - SETTINGS.youtube.jpegStep) * 100) / 100;
-    blob = await canvasBlobTyped(canvas, "image/jpeg", quality);
+function jpegBackedCanvas(source) {
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = SETTINGS.brand.navy;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0);
+  return canvas;
+}
+
+async function encodeJpeg(source, quality, stepDown) {
+  const requested = normalizeJpegQuality(quality);
+  const filled = jpegBackedCanvas(source);
+  let used = requested;
+  let blob = await canvasBlobTyped(filled, "image/jpeg", used);
+  if (stepDown && blob) {
+    const limit = SETTINGS.youtube.uploadBytes;
+    let guard = 0;
+    while (blob.size > limit && used > SETTINGS.youtube.jpegFloor + 0.001 && guard < 16) {
+      guard += 1;
+      used = Math.max(SETTINGS.youtube.jpegFloor, Math.round((used - SETTINGS.youtube.jpegStep) * 100) / 100);
+      blob = await canvasBlobTyped(filled, "image/jpeg", used);
+      if (!blob || used <= SETTINGS.youtube.jpegFloor + 0.001) break;
+    }
   }
-  return { blob, quality };
+  return { blob, quality: used, requested };
+}
+
+let exportSerial = 0;
+let exportPngCache = null;
+let exportTimer = 0;
+let exportBusy = false;
+let exportAgain = false;
+
+function exportSizeLine(pngSize, jpeg) {
+  const line = "PNG " + formatBytes(pngSize) + ". JPEG " + formatBytes(jpeg.blob.size) + " at " + jpeg.quality.toFixed(2) + ".";
+  if (jpeg.quality + 0.001 < jpeg.requested) {
+    return line + " Stepped down from " + jpeg.requested.toFixed(2) + " to stay under " + formatBytes(SETTINGS.youtube.uploadBytes) + ".";
+  }
+  return line;
+}
+
+function scheduleExportEstimate() {
+  window.clearTimeout(exportTimer);
+  exportTimer = window.setTimeout(runExportEstimate, SETTINGS.jpeg.estimateMs);
+}
+
+async function measureExport() {
+  const canvas = $("preview");
+  if (!canvas || !canvas.width) return null;
+  const serial = exportSerial;
+  const requested = normalizeJpegQuality(state.jpegQuality);
+  let pngSize = exportPngCache && exportPngCache.serial === serial ? exportPngCache.size : null;
+  if (pngSize == null) {
+    const png = await canvasBlob(canvas);
+    if (serial !== exportSerial) return null;
+    pngSize = png.size;
+    exportPngCache = { serial, size: pngSize };
+  }
+  const jpeg = await encodeJpeg(canvas, requested, state.format === "youtube");
+  if (serial !== exportSerial || !jpeg.blob) return null;
+  return { serial, pngSize, jpeg };
+}
+
+async function runExportEstimate() {
+  if (exportBusy) {
+    exportAgain = true;
+    return;
+  }
+  exportBusy = true;
+  try {
+    do {
+      exportAgain = false;
+      const measured = await measureExport();
+      if (!measured || measured.serial !== exportSerial) continue;
+      showExportSize(exportSizeLine(measured.pngSize, measured.jpeg));
+    } while (exportAgain);
+  } finally {
+    exportBusy = false;
+  }
 }
 
 async function exportPNG(sizeKey) {
@@ -3254,6 +3363,12 @@ function bindUI() {
   });
   document.querySelector(".panel").addEventListener("input", (event) => {
     if (event.target.id === "photoFile" || event.target.id === "importJson" || event.target.id === "designName") return;
+    if (event.target.id === "jpegQuality") {
+      state.jpegQuality = normalizeJpegQuality(event.target.value);
+      if ($("jpegQualityOut")) $("jpegQualityOut").textContent = state.jpegQuality.toFixed(2);
+      scheduleExportEstimate();
+      return;
+    }
     if (event.target.id === "caption") {
       state.caption = event.target.value;
       updateCaptionCount();
@@ -3292,16 +3407,15 @@ function bindUI() {
   $("download").addEventListener("click", async () => {
     const file = await exportPNG(state.size);
     downloadBlob(file.blob, file.name);
-    if (state.format === "youtube") showExportSize("PNG " + formatBytes(file.blob.size) + ".");
   });
   $("downloadJpeg").addEventListener("click", async () => {
+    window.clearTimeout(exportTimer);
     renderNow();
-    const canvas = $("preview");
-    const file = await jpegUnderLimit(canvas);
-    const name = pngName(state.format, state.size).replace(/\.png$/, ".jpg");
-    downloadBlob(file.blob, name);
-    const limit = formatBytes(SETTINGS.youtube.uploadBytes);
-    showExportSize("JPEG " + formatBytes(file.blob.size) + " at quality " + file.quality.toFixed(2) + ". YouTube's limit is " + limit + ".");
+    window.clearTimeout(exportTimer);
+    const measured = await measureExport();
+    if (!measured || !measured.jpeg.blob) return;
+    downloadBlob(measured.jpeg.blob, jpegName(state.format, state.size));
+    showExportSize(exportSizeLine(measured.pngSize, measured.jpeg));
   });
   $("downloadAll").addEventListener("click", async () => {
     for (const key of ["landscape", "square", "portrait"]) {
@@ -3468,14 +3582,64 @@ window.AOG = {
     renderNow();
     const canvas = $("preview");
     const png = await canvasBlob(canvas);
-    const jpeg = await jpegUnderLimit(canvas);
+    const jpeg = await encodeJpeg(canvas, state.jpegQuality, state.format === "youtube");
     return {
       width: canvas.width,
       height: canvas.height,
       png: png.size,
       jpeg: jpeg.blob.size,
       quality: jpeg.quality,
+      requested: jpeg.requested,
       limit: SETTINGS.youtube.uploadBytes,
+      name: jpegName(state.format, state.size),
+    };
+  },
+  jpegName,
+  async jpegProbes() {
+    const clear = document.createElement("canvas");
+    clear.width = 32;
+    clear.height = 32;
+    const clearCtx = clear.getContext("2d");
+    clearCtx.clearRect(0, 0, 32, 32);
+    clearCtx.fillStyle = "#FFFFFF";
+    clearCtx.fillRect(0, 0, 8, 8);
+    const filled = await encodeJpeg(clear, 0.85, false);
+    const bmp = await createImageBitmap(filled.blob);
+    const out = document.createElement("canvas");
+    out.width = 32;
+    out.height = 32;
+    const outCtx = out.getContext("2d");
+    outCtx.drawImage(bmp, 0, 0);
+    const corner = Array.from(outCtx.getImageData(31, 31, 1, 1).data);
+    const white = Array.from(outCtx.getImageData(1, 1, 1, 1).data);
+    const noise = document.createElement("canvas");
+    noise.width = 180;
+    noise.height = 120;
+    const noiseCtx = noise.getContext("2d");
+    const pixels = noiseCtx.createImageData(180, 120);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      pixels.data[i] = (i * 17) % 255;
+      pixels.data[i + 1] = (i * 9) % 255;
+      pixels.data[i + 2] = (i * 3) % 255;
+      pixels.data[i + 3] = 255;
+    }
+    noiseCtx.putImageData(pixels, 0, 0);
+    const savedLimit = SETTINGS.youtube.uploadBytes;
+    SETTINGS.youtube.uploadBytes = 800;
+    let stepped;
+    try {
+      stepped = await encodeJpeg(noise, 0.95, true);
+    } finally {
+      SETTINGS.youtube.uploadBytes = savedLimit;
+    }
+    return {
+      corner,
+      white,
+      fillBytes: filled.blob.size,
+      stepQuality: stepped.quality,
+      stepRequested: stepped.requested,
+      stepBytes: stepped.blob.size,
+      floor: SETTINGS.youtube.jpegFloor,
     };
   },
   layoutFor(sizeKey) {
