@@ -28,6 +28,7 @@
           <button type="button" data-format="educational" aria-pressed="false"><span>05</span> Educational</button>
           <button type="button" data-format="video" aria-pressed="false"><span>06</span> Video</button>
           <button type="button" data-format="image" aria-pressed="false"><span>07</span> Image</button>
+          <button type="button" data-format="youtube" aria-pressed="false"><span>08</span> YouTube</button>
         </div>
       </section>
 
@@ -37,7 +38,9 @@
           <button type="button" data-size="landscape" aria-pressed="true">1200 × 628</button>
           <button type="button" data-size="square" aria-pressed="false">1080 × 1080</button>
           <button type="button" data-size="portrait" aria-pressed="false">1080 × 1350</button>
+          <button type="button" data-size="youtube" aria-pressed="false" hidden>3840 × 2160</button>
         </div>
+        <p id="youtubeSizeNote" class="hint" hidden>Locked to 3840 × 2160. Keep type out of the bottom-right corner, where YouTube covers it with the duration badge.</p>
       </section>
 
       <section>
@@ -165,7 +168,9 @@
 
       <section class="actions">
         <button type="button" id="download">Download PNG</button>
+        <button type="button" id="downloadJpeg" class="ghost" hidden>Download JPEG</button>
         <button type="button" id="downloadAll" class="ghost">Export all 3 sizes</button>
+        <p id="exportSize" class="hint" hidden></p>
       </section>
 
       <section>
