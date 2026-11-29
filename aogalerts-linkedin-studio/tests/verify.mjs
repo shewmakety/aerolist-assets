@@ -958,6 +958,48 @@ check(thumbLayout.w === 3840 && thumbLayout.h === 2160, `youtube canvas ${thumbL
 check(thumbLayout.blocked.length === 0, `duration corner has ${thumbLayout.blocked.join(",")}`);
 check(!thumbLayout.warnings.some((item) => /below the minimum/i.test(item)), `youtube type shrank: ${thumbLayout.warnings.join(" | ")}`);
 check(thumbLayout.headline >= 220, `youtube headline ${thumbLayout.headline}`);
+const youtubeSpacing = await page.evaluate(() => {
+  const move = (id, value) => {
+    const input = document.getElementById(id);
+    input.value = String(value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const place = () => {
+    const layout = window.AOG.getLayout();
+    const tag = layout.boxes.find((box) => box.id === "tag");
+    const head = layout.boxes.find((box) => box.id === "headline");
+    const support = layout.boxes.find((box) => box.id === "support");
+    const clearRight = window.AOG.SETTINGS.youtube.clearRight;
+    const clearBottom = window.AOG.SETTINGS.youtube.clearBottom;
+    const blocked = layout.boxes.filter((box) => box.x + box.w > layout.width - clearRight && box.y + box.h > layout.height - clearBottom);
+    return { gap: layout.logoLabelGap, tag: tag.y, head: head.y, support: support.y, blocked: blocked.map((box) => box.id), max: Number(document.getElementById("logoLabelSpacing").max) };
+  };
+  window.AOG.loadSample("youtube", "youtube");
+  const designed = place();
+  move("logoLabelSpacing", 8);
+  const atMin = place();
+  window.AOG.loadSample("youtube", "youtube");
+  move("logoLabelSpacing", designed.max);
+  const atMax = place();
+  window.AOG.loadSample("youtube", "youtube");
+  const headBefore = place().head;
+  move("gap-labelToHeadline", 120);
+  const label = place();
+  window.AOG.loadSample("youtube", "youtube");
+  const supportBefore = place().support;
+  move("gap-headlineToSupport", 100);
+  const supporting = place();
+  window.AOG.loadSample("youtube", "youtube");
+  return { designed, atMin, atMax, headBefore, label, supportBefore, supporting };
+});
+check(Math.abs(youtubeSpacing.designed.gap - 56) < 0.75, `youtube designed logo gap ${youtubeSpacing.designed.gap}`);
+check(youtubeSpacing.designed.max - youtubeSpacing.designed.gap > 200, `youtube logo slider max ${youtubeSpacing.designed.max}`);
+check(Math.abs(youtubeSpacing.atMin.gap - 8) < 0.75 && youtubeSpacing.atMin.tag < youtubeSpacing.designed.tag, "youtube logo spacing did not move to the minimum");
+check(Math.abs(youtubeSpacing.atMax.gap - youtubeSpacing.designed.max) < 1.5 && youtubeSpacing.atMax.tag > youtubeSpacing.designed.tag + 200, `youtube logo spacing did not reach ${youtubeSpacing.designed.max}`);
+check(youtubeSpacing.atMax.head - youtubeSpacing.atMax.tag === youtubeSpacing.designed.head - youtubeSpacing.designed.tag || Math.abs((youtubeSpacing.atMax.head - youtubeSpacing.atMax.tag) - (youtubeSpacing.designed.head - youtubeSpacing.designed.tag)) < 1.5, "headline did not travel with the label");
+check(youtubeSpacing.atMin.blocked.length === 0 && youtubeSpacing.atMax.blocked.length === 0, "spacing pushed content into the duration corner");
+check(youtubeSpacing.label.head > youtubeSpacing.headBefore + 40 && Math.abs(youtubeSpacing.label.tag - youtubeSpacing.designed.tag) < 1, `label-to-headline did not move (${youtubeSpacing.headBefore} -> ${youtubeSpacing.label.head})`);
+check(youtubeSpacing.supporting.support > youtubeSpacing.supportBefore + 40 && Math.abs(youtubeSpacing.supporting.head - youtubeSpacing.designed.head) < 1, "headline-to-supporting did not move");
 const plainSizes = await page.evaluate(() => window.AOG.exportSizes());
 check(plainSizes.jpeg <= plainSizes.limit && plainSizes.png > 1000, `plain export png ${plainSizes.png} jpeg ${plainSizes.jpeg}`);
 const plainPreview = await page.evaluate(() => {

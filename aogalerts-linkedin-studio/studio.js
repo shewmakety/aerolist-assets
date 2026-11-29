@@ -2400,6 +2400,12 @@ function paintFrame(canvas, view) {
   const tag = out.boxes.find((box) => box.id === "tag");
   const logoBottom = S.marginTop + S.logo;
   const logoLabelGap = tag ? tag.y - logoBottom : null;
+  const formulaBottom = S.h - S.rail - (S.marginBottom - SETTINGS.rules.signatureInset);
+  const sigBox = out.boxes.find((box) => box.id === "signature");
+  // The YouTube signature sits in the bottom margin, lower than the shared
+  // signature line. Use the drawn box so the spacing clamp does not treat
+  // that placement as overflow and crush the logo gap.
+  const signatureBottom = sigBox ? Math.max(formulaBottom, sigBox.y + sigBox.h) : formulaBottom;
   const labelGapLimit = placement.gap == null
     ? measuredLabelLimit(out.boxes, logoBottom, logoLabelGap, footer.bodyBottom)
     : placement.limit;
@@ -2425,7 +2431,7 @@ function paintFrame(canvas, view) {
     supportSize: view.supportSize,
     drawnSupport: out.drawnSupport,
     minSupport: S.support.min,
-    signatureBottom: S.h - S.rail - (S.marginBottom - SETTINGS.rules.signatureInset),
+    signatureBottom,
     logoBottom,
     logoLabelGap,
     labelGapLimit,
