@@ -1203,6 +1203,98 @@ check(longQuote.chars >= 590 && longQuote.chars <= 820, `long quote length ${lon
 check(longQuote.drawn < longQuote.before, `long quote did not shrink (${longQuote.before} -> ${longQuote.drawn})`);
 check(!longQuote.overflow && !longQuote.warnings.some((item) => /shortened/i.test(item)), "long quote overflowed the frame");
 await writeFile("/opt/cursor/artifacts/quote-600-1200x628.png", Buffer.from(longQuote.png.split(",")[1], "base64"));
+const quoteBreaks = await page.evaluate(() => {
+  const setQuote = (value) => {
+    const input = document.getElementById("quote");
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return window.AOG.getLayout();
+  };
+  const textLines = (layout) => layout.boxes.filter((box) => box.id === "quote" && box.kind === "line");
+  window.AOG.loadSample("quote", "landscape");
+  const sample = window.AOG.getLayout();
+  const sampleClose = sample.quoteClose;
+  const columnRight = sample.width - sample.marginX;
+  const crlf = setQuote("Hello\r\n\r\nWorld");
+  const stored = window.AOG.getState().quote;
+  const paragraphs = setQuote("Alpha\n\nBeta\n\nGamma");
+  const lines = textLines(paragraphs);
+  const alpha = lines.findIndex((box) => box.text.startsWith("Alpha"));
+  const beta = lines.findIndex((box) => box.text.startsWith("Beta"));
+  const gamma = lines.findIndex((box) => box.text.startsWith("Gamma"));
+  const blanks = lines.slice(alpha + 1, beta).filter((box) => box.text === "").length;
+  const second = lines.slice(beta + 1, gamma).filter((box) => box.text === "").length;
+  const cappedLines = textLines(setQuote("Alpha\n\n\n\n\nBeta"));
+  const cappedAlpha = cappedLines.findIndex((box) => box.text.startsWith("Alpha"));
+  const cappedBeta = cappedLines.findIndex((box) => box.text.startsWith("Beta"));
+  const cappedBlanks = cappedLines.slice(cappedAlpha + 1, cappedBeta).filter((box) => box.text === "").length;
+  const trimmedLines = textLines(setQuote("  \nHello\n\nWorld\n  "));
+  const trimmedText = trimmedLines.filter((box) => box.text).map((box) => box.text);
+  const trimmedBlanks = trimmedLines.filter((box) => box.text === "").length;
+  let wrapped = null;
+  for (let n = 8; n < 90 && !wrapped; n += 1) {
+    const layout = setQuote(("Aviation ").repeat(n).trim());
+    if (layout.quoteClose && layout.quoteClose.inline === false) wrapped = layout.quoteClose;
+  }
+  const paragraph = "The aircraft was ready before the part was.\n\nSomewhere between the hangar and the ramp, a crew is still waiting on one component.\n\nGetting that aircraft moving again starts with knowing who can help.";
+  const sized = {};
+  for (const size of ["landscape", "square", "portrait"]) {
+    window.AOG.loadSample("quote", size);
+    const layout = setQuote(paragraph);
+    const quote = layout.boxes.filter((box) => box.id === "quote");
+    const attr = layout.boxes.find((box) => box.id === "attribution");
+    const bottom = Math.max(...quote.map((box) => box.y + box.h));
+    const safe = layout.height - layout.rail - layout.marginBottom;
+    const close = layout.quoteClose;
+    sized[size] = {
+      overflow: bottom > safe + 0.75 || (attr && close && close.y + close.h > attr.y + 0.75),
+      outside: close && (close.x < layout.marginX - 0.5 || close.x + close.w > layout.width - layout.marginX + 0.5),
+      png: document.getElementById("preview").toDataURL("image/png"),
+    };
+  }
+  window.AOG.loadSample("quote", "landscape");
+  return {
+    stored,
+    crlfLines: textLines(crlf).map((box) => box.text),
+    blanks,
+    second,
+    cappedBlanks,
+    trimmedText,
+    trimmedBlanks,
+    sampleClose,
+    columnRight,
+    marginX: sample.marginX,
+    wrapped,
+    sized,
+    afterPng: document.getElementById("preview").toDataURL("image/png"),
+  };
+});
+check(!quoteBreaks.stored.includes("\r") && quoteBreaks.stored.includes("\n\n"), `CRLF was not normalized (${JSON.stringify(quoteBreaks.stored)})`);
+check(quoteBreaks.crlfLines[0] === "Hello" && quoteBreaks.crlfLines.filter((text) => text === "").length === 1 && quoteBreaks.crlfLines[quoteBreaks.crlfLines.length - 1] === "World", `CRLF lines ${quoteBreaks.crlfLines.join("|")}`);
+check(quoteBreaks.blanks === 1 && quoteBreaks.second === 1, `paragraph gap ${quoteBreaks.blanks}/${quoteBreaks.second}`);
+check(quoteBreaks.cappedBlanks === 2, `blank lines were not capped at 2 (${quoteBreaks.cappedBlanks})`);
+check(quoteBreaks.trimmedText[0] === "Hello" && quoteBreaks.trimmedText[quoteBreaks.trimmedText.length - 1] === "World" && quoteBreaks.trimmedBlanks === 1, `trim changed an internal blank line (${quoteBreaks.trimmedText.join("|")})`);
+check(quoteBreaks.sampleClose && quoteBreaks.sampleClose.inline, "closing mark did not sit on the last line");
+check(Math.abs(quoteBreaks.sampleClose.x - (quoteBreaks.sampleClose.lastRight + quoteBreaks.sampleClose.gap)) < 1.5, `closing mark gap ${quoteBreaks.sampleClose.x - quoteBreaks.sampleClose.lastRight}`);
+check(quoteBreaks.sampleClose.x + quoteBreaks.sampleClose.w < quoteBreaks.columnRight - 40, "closing mark is still pinned to the right margin");
+check(quoteBreaks.wrapped && Math.abs(quoteBreaks.wrapped.x - quoteBreaks.marginX) < 1.5 && quoteBreaks.wrapped.inline === false, "a full last line did not wrap the closing mark to the left");
+for (const size of ["landscape", "square", "portrait"]) {
+  check(!quoteBreaks.sized[size].overflow && !quoteBreaks.sized[size].outside, `${size} broken quote overflows`);
+}
+await writeFile("/opt/cursor/artifacts/quote-close-after-1200x628.png", Buffer.from(quoteBreaks.afterPng.split(",")[1], "base64"));
+await writeFile("/opt/cursor/artifacts/quote-breaks-1200x628.png", Buffer.from(quoteBreaks.sized.landscape.png.split(",")[1], "base64"));
+await writeFile("/opt/cursor/artifacts/quote-breaks-1080x1350.png", Buffer.from(quoteBreaks.sized.portrait.png.split(",")[1], "base64"));
+await page.evaluate(() => {
+  window.AOG.loadSample("quote", "landscape");
+  const input = document.getElementById("quote");
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+});
+const beforeEnter = await page.inputValue("#quote");
+await page.keyboard.press("Enter");
+const afterEnter = await page.inputValue("#quote");
+check(afterEnter === beforeEnter + "\n", "Enter did not insert a line break");
+await page.evaluate(() => window.AOG.loadSample("quote", "square"));
 let headshotFile = "/opt/cursor/artifacts/assets/quote-headshot-placeholder.jpg";
 try {
   await access(headshotFile);
@@ -1240,6 +1332,19 @@ const withShot = await page.evaluate(() => {
   for (const size of ["landscape", "square", "portrait"]) {
     const button = document.querySelector(`[data-size="${size}"]`);
     button.click();
+    const quoteInput = document.getElementById("quote");
+    const sampleQuote = quoteInput.value;
+    quoteInput.value = "The aircraft was ready before the part was.\n\nSomewhere between the hangar and the ramp, a crew is still waiting on one component.\n\nGetting that aircraft moving again starts with knowing who can help.";
+    quoteInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const broken = window.AOG.getLayout();
+    const brokenQuote = broken.boxes.filter((box) => box.id === "quote");
+    const brokenAttr = broken.boxes.find((box) => box.id === "attribution");
+    const brokenShot = broken.boxes.find((box) => box.id === "headshot");
+    const brokenBottom = Math.max(...brokenQuote.map((box) => box.y + box.h));
+    const brokenSafe = broken.height - broken.rail - broken.marginBottom;
+    const brokenOverlap = brokenBottom > brokenSafe + 0.75 || (brokenAttr && brokenBottom > brokenAttr.y + 0.75) || (brokenShot && brokenBottom > brokenShot.y + 0.75);
+    quoteInput.value = sampleQuote;
+    quoteInput.dispatchEvent(new Event("input", { bubbles: true }));
     const layout = window.AOG.getLayout();
     const canvas = document.getElementById("preview");
     const quote = layout.boxes.filter((box) => box.id === "quote");
@@ -1258,6 +1363,7 @@ const withShot = await page.evaluate(() => {
       overlap: shot.y < quoteBottom - 0.75,
       beside: Boolean(line) && shot.x + shot.w <= line.x + 1,
       range: shot.w >= limits.min - 0.5 && shot.w <= limits.max + 0.5,
+      brokenOverlap,
       png: canvas.toDataURL("image/png"),
       slider: document.getElementById("headshotSizeOut").textContent,
     };
@@ -1267,7 +1373,7 @@ const withShot = await page.evaluate(() => {
 for (const size of ["landscape", "square", "portrait"]) {
   const row = withShot[size];
   check(row.shot && row.range, `${size} headshot size ${row.shot && row.shot.w}`);
-  check(!row.overflow && !row.overlap, `${size} headshot overlaps or overflows`);
+  check(!row.overflow && !row.overlap && !row.brokenOverlap, `${size} headshot overlaps or overflows`);
   check(row.beside, `${size} headshot is not left of the attribution`);
   const dims = { landscape: [1200, 628], square: [1080, 1080], portrait: [1080, 1350] }[size];
   await writeFile(`/opt/cursor/artifacts/quote-headshot-${dims[0]}x${dims[1]}.png`, Buffer.from(row.png.split(",")[1], "base64"));
