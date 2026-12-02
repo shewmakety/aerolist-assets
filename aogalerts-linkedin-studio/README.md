@@ -1,6 +1,6 @@
 # AOG Alerts LinkedIn Publishing Studio
 
-A browser-only page that builds branded AOG Alerts corporate LinkedIn images. It is for announcements, statistics, insights, aviation stories, explainers, and video thumbnails. It is not for alert posts.
+A browser-only page that builds branded AOG Alerts corporate LinkedIn images. It is for announcements, statistics, insights, aviation stories, explainers, video thumbnails, and quotes. It is not for alert posts.
 
 ## Open Locally
 
@@ -61,6 +61,14 @@ YouTube Help currently allows a 50 MB thumbnail from a phone or a computer ([Add
 Each slider starts at the designed gap for the open format and size, so the sample layouts do not change until you move it. Each size stores its own pixel value. A size left at the designed gap stays there, including when you export all 3 sizes. The gap will not let objects overlap or pass the signature or the red rail. Long lines still shrink, and the shrink warning still appears.
 
 Saved designs and the JSON file store these gaps beside the logo spacing. A JSON file from before these controls loads with the designed gaps. Reset Spacing clears every gap on every size. Restore sample copy clears them too.
+
+## Quote
+
+Format 09 Quote is a solid navy field, the same navy as the other dark formats. The only brand mark is the logo, in the same place and at the same size as the other formats. There is no photo background, gradient, pattern, or accent bar.
+
+The quote is a long paragraph. It wraps, and the Quote Size slider stops at the largest size that still fits the safe margins. An optional attribution line sits under the quote in a lighter tint. Leave it blank and it is not drawn. Quotation marks in the brand red are on by default. Logo To Quote and Quote To Attribution use the same spacing sliders as the other formats.
+
+Headshot is optional. Upload a photo and it is cropped to a circle with a thin white ring, on the left of the attribution. Headshot Size runs from 80 to 220 px on the 1200x628 canvas, and scales up with the logo on the square and portrait canvases. Until a photo is uploaded, the circle is not drawn and the layout matches the quote without it. The file stays in this browser. Download PNG and Download JPEG both include it.
 
 ## Change Brand Tokens
 

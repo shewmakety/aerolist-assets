@@ -23,7 +23,7 @@ const SETTINGS = {
 };
 
 import { createServer } from "node:http";
-import { readFile, mkdir, writeFile, readdir } from "node:fs/promises";
+import { readFile, mkdir, writeFile, readdir, access } from "node:fs/promises";
 import { extname, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -140,7 +140,7 @@ check(!brandLeak, "Aerolist brand text appeared in the studio");
 const jpegUi = await page.evaluate(async () => {
   const button = document.getElementById("downloadJpeg");
   const input = document.getElementById("jpegQuality");
-  const formats = ["announcement", "statistic", "insight", "story", "educational", "video", "image", "youtube"];
+  const formats = ["announcement", "statistic", "insight", "story", "educational", "video", "image", "youtube", "quote"];
   const hidden = [];
   formats.forEach((format) => {
     window.AOG.loadSample(format, format === "youtube" ? "youtube" : "landscape");
@@ -1098,6 +1098,189 @@ const restoredSize = await page.evaluate(() => window.AOG.getState().size);
 check(restoredSize === "portrait", `size after leaving YouTube was ${restoredSize}`);
 notes.push(`youtube plain png ${plainSizes.png} jpeg ${plainSizes.jpeg} q ${plainSizes.quality}`);
 notes.push(`youtube photo png ${photoSizes.png} jpeg ${photoSizes.jpeg} q ${photoSizes.quality} limit ${photoSizes.limit}`);
+
+await page.setViewportSize({ width: 1480, height: 1000 });
+const quoteBase = await page.evaluate(() => {
+  const rows = {};
+  for (const size of ["landscape", "square", "portrait"]) {
+    window.AOG.loadSample("quote", size);
+    const layout = window.AOG.getLayout();
+    const canvas = document.getElementById("preview");
+    const quote = layout.boxes.filter((box) => box.id === "quote");
+    const attr = layout.boxes.find((box) => box.id === "attribution");
+    const safe = layout.height - layout.rail - layout.marginBottom;
+    const state = window.AOG.getState();
+    const bottom = Math.max(...quote.map((box) => box.y + box.h), attr ? attr.y + attr.h : 0);
+    rows[size] = {
+      drawn: layout.drawnHeadline,
+      chars: state.quote.length,
+      safe,
+      bottom,
+      overflow: bottom > safe + 0.75,
+      headshot: layout.boxes.some((box) => box.id === "headshot"),
+      signature: layout.boxes.some((box) => box.id === "signature"),
+      rail: Array.from(canvas.getContext("2d").getImageData(8, canvas.height - 2, 1, 1).data.slice(0, 3)),
+      label: document.querySelector("label[for='logoLabelSpacing']").childNodes[0].textContent.trim(),
+      gap: document.querySelector("label[for='gap-quoteToAttribution']").childNodes[0].textContent.trim(),
+      jpeg: document.getElementById("downloadJpeg").hidden,
+      png: canvas.toDataURL("image/png"),
+    };
+  }
+  return rows;
+});
+for (const size of ["landscape", "square", "portrait"]) {
+  const row = quoteBase[size];
+  check(row.chars >= 350 && row.chars <= 500, `${size} sample quote length ${row.chars}`);
+  check(!row.overflow, `${size} quote overflows ${row.bottom} past ${row.safe}`);
+  check(!row.headshot && !row.signature, `${size} quote drew a headshot or signature`);
+  check(row.rail[0] === 9 && row.rail[1] === 29 && row.rail[2] === 59, `${size} quote rail ${row.rail.join(",")}`);
+  check(row.label === "Logo To Quote" && row.gap === "Quote To Attribution", `${size} quote labels`);
+  check(row.jpeg === false, `${size} JPEG button hidden`);
+  const dims = { landscape: [1200, 628], square: [1080, 1080], portrait: [1080, 1350] }[size];
+  await writeFile(`/opt/cursor/artifacts/quote-${dims[0]}x${dims[1]}.png`, Buffer.from(row.png.split(",")[1], "base64"));
+}
+const quoteMoved = await page.evaluate(() => {
+  window.AOG.loadSample("quote", "landscape");
+  const before = window.AOG.getLayout();
+  const quoteTop = (layout) => Math.min(...layout.boxes.filter((box) => box.id === "quote").map((box) => box.y));
+  const attrTop = (layout) => layout.boxes.find((box) => box.id === "attribution").y;
+  const startQuote = quoteTop(before);
+  const startAttr = attrTop(before);
+  const logo = document.getElementById("logoLabelSpacing");
+  logo.value = String(Math.max(8, Math.round(before.logoLabelGap - 16)));
+  logo.dispatchEvent(new Event("input", { bubbles: true }));
+  const afterLogo = window.AOG.getLayout();
+  logo.value = "400";
+  logo.dispatchEvent(new Event("input", { bubbles: true }));
+  const clamped = window.AOG.getLayout();
+  const safe = clamped.height - clamped.rail - clamped.marginBottom;
+  const clampedBottom = Math.max(...clamped.boxes.filter((box) => box.id === "quote" || box.id === "attribution").map((box) => box.y + box.h));
+  window.AOG.loadSample("quote", "landscape");
+  const gap = document.getElementById("gap-quoteToAttribution");
+  const base = window.AOG.getLayout();
+  gap.value = String(Math.max(0, Math.round(base.measuredGaps.quoteToAttribution - 10)));
+  gap.dispatchEvent(new Event("input", { bubbles: true }));
+  const afterGap = window.AOG.getLayout();
+  return {
+    quoteShift: startQuote - quoteTop(afterLogo),
+    attrWithQuote: startAttr - attrTop(afterLogo),
+    quoteStay: Math.abs(quoteTop(afterGap) - quoteTop(base)),
+    attrShift: attrTop(base) - attrTop(afterGap),
+    overflow: clampedBottom > safe + 0.75,
+  };
+});
+check(quoteMoved.quoteShift > 10 && Math.abs(quoteMoved.attrWithQuote - quoteMoved.quoteShift) < 1.5, `logo spacing did not move the quote (${quoteMoved.quoteShift})`);
+check(!quoteMoved.overflow, "logo spacing pushed the quote out of the frame");
+check(quoteMoved.quoteStay < 1.5 && quoteMoved.attrShift > 6, `attribution spacing did not move (${quoteMoved.attrShift})`);
+const longQuote = await page.evaluate(() => {
+  window.AOG.loadSample("quote", "landscape");
+  const sizeInput = document.getElementById("headlineSize");
+  sizeInput.value = sizeInput.max;
+  sizeInput.dispatchEvent(new Event("input", { bubbles: true }));
+  const before = window.AOG.getLayout().drawnHeadline;
+  const input = document.getElementById("quote");
+  const extra = " The next call still has to find the person who has the part, the approval, and the time to move the aircraft tonight.";
+  let text = input.value;
+  while (text.length < 600) text += extra;
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const layout = window.AOG.getLayout();
+  const canvas = document.getElementById("preview");
+  const quote = layout.boxes.filter((box) => box.id === "quote");
+  const attr = layout.boxes.find((box) => box.id === "attribution");
+  const safe = layout.height - layout.rail - layout.marginBottom;
+  const bottom = Math.max(...quote.map((box) => box.y + box.h), attr.y + attr.h);
+  return {
+    before,
+    drawn: layout.drawnHeadline,
+    chars: input.value.length,
+    overflow: bottom > safe + 0.75,
+    warnings: layout.warnings,
+    png: canvas.toDataURL("image/png"),
+  };
+});
+check(longQuote.chars >= 590 && longQuote.chars <= 820, `long quote length ${longQuote.chars}`);
+check(longQuote.drawn < longQuote.before, `long quote did not shrink (${longQuote.before} -> ${longQuote.drawn})`);
+check(!longQuote.overflow && !longQuote.warnings.some((item) => /shortened/i.test(item)), "long quote overflowed the frame");
+await writeFile("/opt/cursor/artifacts/quote-600-1200x628.png", Buffer.from(longQuote.png.split(",")[1], "base64"));
+let headshotFile = "/opt/cursor/artifacts/assets/quote-headshot-placeholder.jpg";
+try {
+  await access(headshotFile);
+} catch (err) {
+  const drawn = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 480;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#d7d2cb";
+    ctx.fillRect(0, 0, 480, 480);
+    ctx.fillStyle = "#1f3b64";
+    ctx.fillRect(80, 300, 320, 180);
+    ctx.fillStyle = "#e0b080";
+    ctx.beginPath();
+    ctx.arc(240, 200, 90, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#3a2a22";
+    ctx.beginPath();
+    ctx.arc(240, 150, 96, Math.PI, 0);
+    ctx.fill();
+    return canvas.toDataURL("image/png");
+  });
+  headshotFile = "/tmp/quote-headshot-placeholder.png";
+  await writeFile(headshotFile, Buffer.from(drawn.split(",")[1], "base64"));
+}
+const bare = await page.evaluate(() => {
+  window.AOG.loadSample("quote", "square");
+  return document.getElementById("preview").toDataURL("image/png");
+});
+await page.setInputFiles("#headshotFile", headshotFile);
+await page.waitForFunction(() => window.AOG.getState().headshotData, null, { timeout: 20000 });
+const withShot = await page.evaluate(() => {
+  const rows = {};
+  for (const size of ["landscape", "square", "portrait"]) {
+    const button = document.querySelector(`[data-size="${size}"]`);
+    button.click();
+    const layout = window.AOG.getLayout();
+    const canvas = document.getElementById("preview");
+    const quote = layout.boxes.filter((box) => box.id === "quote");
+    const attr = layout.boxes.find((box) => box.id === "attribution");
+    const line = layout.boxes.find((box) => box.id === "attributionLine");
+    const shot = layout.boxes.find((box) => box.id === "headshot");
+    const safe = layout.height - layout.rail - layout.marginBottom;
+    const quoteBottom = Math.max(...quote.map((box) => box.y + box.h));
+    const limits = window.AOG.SETTINGS.quoteHeadshot[size];
+    rows[size] = {
+      shot: shot && { x: shot.x, y: shot.y, w: shot.w, h: shot.h },
+      attr: attr && { x: attr.x, y: attr.y, h: attr.h },
+      quoteBottom,
+      safe,
+      overflow: Math.max(quoteBottom, attr.y + attr.h, shot.y + shot.h) > safe + 0.75,
+      overlap: shot.y < quoteBottom - 0.75,
+      beside: Boolean(line) && shot.x + shot.w <= line.x + 1,
+      range: shot.w >= limits.min - 0.5 && shot.w <= limits.max + 0.5,
+      png: canvas.toDataURL("image/png"),
+      slider: document.getElementById("headshotSizeOut").textContent,
+    };
+  }
+  return rows;
+});
+for (const size of ["landscape", "square", "portrait"]) {
+  const row = withShot[size];
+  check(row.shot && row.range, `${size} headshot size ${row.shot && row.shot.w}`);
+  check(!row.overflow && !row.overlap, `${size} headshot overlaps or overflows`);
+  check(row.beside, `${size} headshot is not left of the attribution`);
+  const dims = { landscape: [1200, 628], square: [1080, 1080], portrait: [1080, 1350] }[size];
+  await writeFile(`/opt/cursor/artifacts/quote-headshot-${dims[0]}x${dims[1]}.png`, Buffer.from(row.png.split(",")[1], "base64"));
+  notes.push(`quote ${size} headshot ${row.shot.w}px slider ${row.slider}`);
+}
+await page.click("#removeHeadshot");
+await page.click('[data-size="square"]');
+const removed = await page.evaluate(() => ({
+  png: document.getElementById("preview").toDataURL("image/png"),
+  head: window.AOG.getLayout().boxes.some((box) => box.id === "headshot"),
+}));
+check(removed.png === bare && removed.head === false, "removing the headshot did not restore the quote");
+await page.evaluate(() => window.AOG.loadSample("announcement", "landscape"));
 
 check(consoleErrors.length === 0, `console errors: ${consoleErrors.join(" | ")}`);
 check(saved.length === 15, `saved ${saved.length} samples`);

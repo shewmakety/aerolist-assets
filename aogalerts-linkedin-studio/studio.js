@@ -90,6 +90,7 @@ const SETTINGS = {
       logo: 70, tag: 17, signature: 20, rail: 8,
       headline: { min: 54, max: 62, def: 58 },
       headlineCompact: { min: 44, max: 46, def: 46 },
+      quote: { min: 15, max: 48, def: 32 },
       support: { min: 22, max: 25, def: 23 },
       numberSize: 240, sourceSize: 16, badgeSize: 12, triangle: 214, play: 128,
     },
@@ -99,6 +100,7 @@ const SETTINGS = {
       logo: 84, tag: 20, signature: 24, rail: 10,
       headline: { min: 58, max: 76, def: 64 },
       headlineCompact: { min: 58, max: 76, def: 64 },
+      quote: { min: 18, max: 64, def: 44 },
       support: { min: 26, max: 32, def: 28 },
       numberSize: 280, sourceSize: 18, badgeSize: 13, triangle: 268, play: 156,
     },
@@ -108,6 +110,7 @@ const SETTINGS = {
       logo: 84, tag: 20, signature: 24, rail: 10,
       headline: { min: 58, max: 76, def: 66 },
       headlineCompact: { min: 58, max: 76, def: 66 },
+      quote: { min: 18, max: 72, def: 52 },
       support: { min: 26, max: 32, def: 28 },
       numberSize: 300, sourceSize: 18, badgeSize: 13, triangle: 300, play: 168,
     },
@@ -150,7 +153,23 @@ const SETTINGS = {
         square: { widthRatio: 0.4, gutter: 28, align: "text" },
         portrait: { widthRatio: 0.42, gutter: 28, align: "text" },
       },
+      quote: {
+        landscape: { logo: 24, afterHead: 16 },
+        square: { logo: 32, afterHead: 20 },
+        portrait: { logo: 36, afterHead: 22 },
+      },
     },
+  },
+  // Headshot diameter at each canvas size. null on a design keeps def.
+  // Square and portrait follow the logo-size scale from the 1200 px landscape.
+  // The ring is drawn inside that diameter. No photo means the row is not drawn.
+  quoteHeadshot: {
+    ring: 3,
+    gutter: 20,
+    landscape: { min: 80, max: 220, def: 112 },
+    square: { min: 96, max: 264, def: 144 },
+    portrait: { min: 96, max: 264, def: 160 },
+    attribution: { landscape: 18, square: 22, portrait: 22 },
   },
   // Image card width, in px at that canvas size. null keeps the designed width.
   // The live maximum is the smaller of maxWidth, the safe area, and the room
@@ -200,6 +219,7 @@ const SETTINGS = {
     { key: "headlineToSteps", label: "Headline To Steps", formats: ["educational"], above: "headline", below: "card-1" },
     { key: "stepSpacing", label: "Step Spacing", formats: ["educational"], sizes: ["square", "portrait"], above: "card-1", below: "card-2" },
     { key: "stepLineSpacing", label: "Step Line Spacing", formats: ["educational"], above: "step-title-1", below: "step-line-1" },
+    { key: "quoteToAttribution", label: "Quote To Attribution", formats: ["quote"], above: "quote", below: "attribution" },
   ],
   formats: {
     announcement: { label: "Announcement", headline: true, support: true, cta: true, photo: true, statistic: false, steps: false, backgrounds: null },
@@ -210,6 +230,7 @@ const SETTINGS = {
     video: { label: "Video", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, video: true, backgrounds: null },
     image: { label: "Image", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, image: true, backgrounds: null },
     youtube: { label: "YouTube", headline: true, support: true, cta: false, photo: true, statistic: false, steps: false, youtubeThumb: true, backgrounds: null },
+    quote: { label: "Quote", headline: false, support: false, cta: false, photo: false, statistic: false, steps: false, quote: true, backgrounds: null, headlineSizeLabel: "Quote Size" },
   },
   // Same-origin thumbnail route. worker.js and the live asset proxy both serve it.
   // img.youtube.com is cross-origin and would taint the canvas, so the page never requests it.
@@ -340,6 +361,14 @@ const SETTINGS = {
         youtube: { zoom: 1.08, x: 68, y: 46 },
       },
     },
+    quote: {
+      seriesId: "the-aog-view",
+      background: "navy",
+      fade: 0,
+      showQuoteMarks: true,
+      quote: "The aircraft was ready before the part was. Somewhere between the hangar and the ramp, a crew is still waiting on one component, one approval, and one person who can say yes. AOG is not a slogan in that moment. It is the clock running while the schedule, the passengers, and the next departure all wait on the same missing piece. Getting that aircraft moving again starts with knowing who can help.",
+      attribution: "- Sample Name, Sample Title, Sample Company",
+    },
   },
 };
 
@@ -411,6 +440,12 @@ function blankState() {
     imageWidth: freshSizeMap(),
     objectGaps: freshObjectGaps(),
     jpegQuality: SETTINGS.jpeg.def,
+    quote: "",
+    attribution: "",
+    showQuoteMarks: true,
+    headshotData: null,
+    headshotImg: null,
+    headshotSize: freshSizeMap(),
   };
 }
 
@@ -420,6 +455,7 @@ function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
 function headlineRange(format, sizeKey) {
   const size = SETTINGS.sizes[sizeKey];
+  if (format === "quote") return size.quote || size.headline;
   if (sizeKey === "landscape" && (format === "statistic" || format === "educational")) return size.headlineCompact;
   return size.headline;
 }
@@ -437,6 +473,18 @@ function normalizeSizeMap(value, limits) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
   SIZE_KEYS.forEach((key) => {
     if (value[key] == null || value[key] === "") return;
+    const n = Number(value[key]);
+    if (Number.isFinite(n)) out[key] = clamp(Math.round(n), limits.min, limits.max);
+  });
+  return out;
+}
+
+function normalizeHeadshotSize(value) {
+  const out = freshSizeMap();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  SIZE_KEYS.forEach((key) => {
+    const limits = SETTINGS.quoteHeadshot[key];
+    if (!limits || value[key] == null || value[key] === "") return;
     const n = Number(value[key]);
     if (Number.isFinite(n)) out[key] = clamp(Math.round(n), limits.min, limits.max);
   });
@@ -526,6 +574,8 @@ function measureObjectGaps(boxes) {
   const card2 = bounds(boxes, "card-2");
   const title = bounds(boxes, "step-title-1");
   const line = bounds(boxes, "step-line-1");
+  const quote = bounds(boxes, "quote");
+  const attribution = bounds(boxes, "attribution");
   return {
     labelToHeadline: pairGap(tag, headline),
     headlineToSupport: pairGap(headline, support),
@@ -537,6 +587,7 @@ function measureObjectGaps(boxes) {
     headlineToSteps: pairGap(headline, card1),
     stepSpacing: card1 && card2 && card2.y >= card1.bottom - 0.5 ? pairGap(card1, card2) : null,
     stepLineSpacing: pairGap(title, line),
+    quoteToAttribution: pairGap(quote, attribution),
   };
 }
 
@@ -659,7 +710,7 @@ function textOverflowPx(layout) {
 }
 
 function isDark(view) {
-  if (view.format === "announcement" || view.format === "story" || view.format === "video" || view.format === "image" || view.format === "youtube") return true;
+  if (view.format === "announcement" || view.format === "story" || view.format === "video" || view.format === "image" || view.format === "youtube" || view.format === "quote") return true;
   return view.background === "navy";
 }
 
@@ -2365,6 +2416,211 @@ function paintVideo(ctx, view, theme, out, bodyBottom) {
   renderText(ctx, out, textSpec(view, "support", view.support, x, y, maxW, 3, Math.max(12, bodyBottom - y), S.support, theme, rules, false));
 }
 
+function quoteHeadshotLimits(sizeKey) {
+  return SETTINGS.quoteHeadshot[sizeKey] || SETTINGS.quoteHeadshot.landscape;
+}
+
+function measureAttribution(ctx, text, maxW, pref) {
+  const clean = String(text || "").trim();
+  if (!clean) return { height: 0, size: pref, lines: [] };
+  return fitText(ctx, clean, {
+    maxWidth: Math.max(40, maxW),
+    maxLines: 3,
+    pref,
+    min: Math.min(14, pref),
+    weight: 500,
+    trackingEm: 0,
+    lineHeight: 1.3,
+    maxHeight: pref * 1.3 * 3 + 4,
+  });
+}
+
+function quoteMarkMetrics(size) {
+  const markSize = Math.round(size * 1.15);
+  const openH = Math.round(markSize * 0.92);
+  const closeH = Math.round(markSize * 0.92);
+  return { markSize, openH, closeH, markH: openH + closeH };
+}
+
+function fitQuoteText(ctx, text, maxW, room, pref, min, marks) {
+  const clean = String(text || "").trim();
+  if (!clean) return { size: pref, lines: [], textH: 0, markH: 0, height: 0, belowMin: false, truncated: false };
+  let size = Math.round(pref);
+  while (size >= 8) {
+    const markH = marks ? quoteMarkMetrics(size).markH : 0;
+    ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
+    const lines = wrapRich(ctx, clean, maxW, 0, 18);
+    const textH = lines.length * size * 1.36;
+    const tooMany = lines.length > 18;
+    const tooWide = lines.some((line) => line.width > maxW + 0.75);
+    const tooTall = textH + markH > room + 0.75;
+    if (!tooMany && !tooWide && !tooTall) {
+      return { size, lines, textH, markH, height: textH + markH, belowMin: size < min, truncated: false };
+    }
+    size -= 1;
+  }
+  const markH = marks ? quoteMarkMetrics(8).markH : 0;
+  ctx.font = `500 8px ${SETTINGS.fonts.family}`;
+  let lines = wrapRich(ctx, clean, maxW, 0, 40);
+  const lineH = 8 * 1.36;
+  const maxCount = Math.max(1, Math.floor(Math.max(12, room - markH) / lineH));
+  const truncated = lines.length > maxCount;
+  if (truncated) lines = lines.slice(0, maxCount);
+  const textH = lines.length * lineH;
+  return { size: 8, lines, textH, markH, height: textH + markH, belowMin: true, truncated };
+}
+
+function paintQuote(ctx, view, theme, out) {
+  const S = view.size;
+  const gap = gapFor(view);
+  const range = headlineRange("quote", view.sizeKey);
+  const hs = SETTINGS.quoteHeadshot;
+  const limits = quoteHeadshotLimits(view.sizeKey);
+  const x = S.marginX;
+  const maxW = S.w - S.marginX * 2;
+  const safeBottom = S.h - S.rail - S.marginBottom;
+  const logoGap = view.resolvedLabelGap == null ? gap.logo : view.resolvedLabelGap;
+  const top = S.marginTop + S.logo + logoGap;
+  const quoteText = String(view.quote || "").trim();
+  const attrText = String(view.attribution || "").trim();
+  const shot = view.headshot || null;
+  const marks = view.showQuoteMarks !== false && Boolean(quoteText);
+  const rowWanted = Boolean(attrText || shot);
+  const attrGap = rowWanted
+    ? (gapIsSet(view, "quoteToAttribution") ? chosenGap(view, "quoteToAttribution", gap.afterHead) : gap.afterHead)
+    : 0;
+  const attrPref = hs.attribution[S.key] || hs.attribution.landscape;
+
+  let diameter = 0;
+  if (shot) {
+    const requested = view.headshotSize == null ? limits.def : Number(view.headshotSize);
+    diameter = clamp(Math.round(requested), limits.min, limits.max);
+  }
+
+  const rowFor = (dia) => {
+    const textW = dia ? Math.max(40, maxW - dia - hs.gutter) : maxW;
+    const attr = measureAttribution(ctx, attrText, textW, attrPref);
+    const height = Math.max(dia, attr.height);
+    return { height, attr, textW };
+  };
+
+  const fitAt = (dia, pref) => {
+    const row = rowFor(dia);
+    const room = Math.max(20, safeBottom - top - (rowWanted ? attrGap + row.height : 0));
+    return { row, room, fit: fitQuoteText(ctx, quoteText, maxW, room, pref, range.min, marks) };
+  };
+
+  if (shot) {
+    while (diameter > limits.min) {
+      const trial = fitAt(diameter, view.headlineSize);
+      if (!trial.fit.belowMin && !trial.fit.truncated) break;
+      diameter -= 4;
+    }
+    diameter = Math.max(8, diameter);
+  }
+
+  const placed = fitAt(diameter, view.headlineSize);
+  const fit = placed.fit;
+  const row = placed.row;
+  if (fit.belowMin && quoteText) {
+    out.warnings.push(`Quote is below the minimum size (${range.min} px) so it can stay inside the margins.`);
+  }
+  if (fit.truncated) out.warnings.push("Quote was shortened to stay inside the margins.");
+
+  let cursor = top;
+  if (marks && fit.lines.length) {
+    const mark = quoteMarkMetrics(fit.size);
+    ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
+    ctx.fillStyle = SETTINGS.brand.red;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    const open = "\u201C";
+    const close = "\u201D";
+    const openW = ctx.measureText(open).width;
+    ctx.fillText(open, x, cursor);
+    out.boxes.push({ id: "quote", role: "text", x, y: cursor, w: openW, h: mark.openH });
+    cursor += mark.openH;
+    const drawn = drawLines(ctx, { size: fit.size, lines: fit.lines, height: fit.textH }, x, cursor, {
+      weight: 500,
+      trackingEm: 0,
+      lineHeight: 1.36,
+      color: SETTINGS.brand.white,
+      highlight: SETTINGS.brand.white,
+      id: "quote",
+      out,
+    });
+    cursor = drawn.bottom;
+    const closeW = ctx.measureText(close).width;
+    ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
+    ctx.fillStyle = SETTINGS.brand.red;
+    ctx.textBaseline = "top";
+    ctx.fillText(close, x + maxW - closeW, cursor);
+    out.boxes.push({ id: "quote", role: "text", x: x + maxW - closeW, y: cursor, w: closeW, h: mark.closeH });
+    cursor += mark.closeH;
+  } else if (fit.lines.length) {
+    const drawn = drawLines(ctx, { size: fit.size, lines: fit.lines, height: fit.textH }, x, cursor, {
+      weight: 500,
+      trackingEm: 0,
+      lineHeight: 1.36,
+      color: SETTINGS.brand.white,
+      highlight: SETTINGS.brand.white,
+      id: "quote",
+      out,
+    });
+    cursor = drawn.bottom;
+  }
+
+  if (rowWanted) {
+    const rowY = cursor + attrGap;
+    const rowH = Math.max(diameter, row.attr.height);
+    out.boxes.push({ id: "attribution", role: "text", x, y: rowY, w: maxW, h: rowH });
+    if (shot && diameter) {
+      drawHeadshotCircle(ctx, shot, x, rowY, diameter);
+      out.boxes.push({ id: "headshot", role: "text", x, y: rowY, w: diameter, h: diameter });
+    }
+    if (attrText && row.attr.lines.length) {
+      const textX = shot && diameter ? x + diameter + hs.gutter : x;
+      const textY = rowY + Math.max(0, (rowH - row.attr.height) / 2);
+      drawLines(ctx, row.attr, textX, textY, {
+        weight: 500,
+        trackingEm: 0,
+        lineHeight: 1.3,
+        color: SETTINGS.brand.soft,
+        highlight: SETTINGS.brand.soft,
+        id: "attributionLine",
+        out,
+      });
+    }
+  }
+
+  const capped = fitAt(shot ? diameter : 0, range.max);
+  out.drawnHeadline = fit.lines.length ? fit.size : view.headlineSize;
+  out.quoteSizeLimit = capped.fit.lines.length ? capped.fit.size : range.max;
+  out.headshotLimit = shot ? diameter : null;
+  out.headshotShown = Boolean(shot && diameter);
+}
+
+function drawHeadshotCircle(ctx, img, x, y, diameter) {
+  const ring = SETTINGS.quoteHeadshot.ring;
+  const cx = x + diameter / 2;
+  const cy = y + diameter / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, diameter / 2 - ring / 2, 0, Math.PI * 2);
+  ctx.strokeStyle = SETTINGS.brand.white;
+  ctx.lineWidth = ring;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(1, diameter / 2 - ring), 0, Math.PI * 2);
+  ctx.clip();
+  const dest = Math.max(1, diameter - ring * 2);
+  const scale = Math.max(dest / img.width, dest / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+  ctx.restore();
+}
+
 function paintFrame(canvas, view) {
   const S = view.size;
   const theme = themeFor(view);
@@ -2402,15 +2658,21 @@ function paintFrame(canvas, view) {
   if (drawView.format === "image") paintImage(ctx, drawView, theme, out, footer.bodyBottom);
   if (drawView.format === "youtube") paintYoutube(ctx, drawView, theme, out, S.h - S.rail - S.marginBottom - S.signature - 48);
   if (drawView.format === "educational") paintEducational(ctx, drawView, theme, out, footer.bodyBottom);
+  if (drawView.format === "quote") paintQuote(ctx, drawView, theme, out);
   if (footer.sourcePlan && gapIsSet(drawView, "contextToSource")) {
     placeContextSource(ctx, drawView, theme, out, footer.sourcePlan);
   }
-  if (view.format !== "youtube") footer.draw();
-  drawRail(ctx, view);
+  if (view.format !== "youtube" && view.format !== "quote") footer.draw();
+  if (view.format !== "quote") drawRail(ctx, view);
   const range = headlineRange(view.format, view.sizeKey);
   const tag = out.boxes.find((box) => box.id === "tag");
   const logoBottom = S.marginTop + S.logo;
-  const logoLabelGap = tag ? tag.y - logoBottom : null;
+  let anchorY = tag ? tag.y : null;
+  if (anchorY == null) {
+    const quoteBoxes = out.boxes.filter((box) => box.id === "quote");
+    if (quoteBoxes.length) anchorY = Math.min(...quoteBoxes.map((box) => box.y));
+  }
+  const logoLabelGap = anchorY == null ? null : anchorY - logoBottom;
   const formulaBottom = S.h - S.rail - (S.marginBottom - SETTINGS.rules.signatureInset);
   const sigBox = out.boxes.find((box) => box.id === "signature");
   // The YouTube signature sits in the bottom margin, lower than the shared
@@ -2449,6 +2711,9 @@ function paintFrame(canvas, view) {
     measuredGaps,
     gapLimits,
     imageCard: view.format === "image" ? imageFrame(view) : null,
+    quoteSizeLimit: out.quoteSizeLimit || null,
+    headshotLimit: out.headshotLimit || null,
+    headshotShown: Boolean(out.headshotShown),
   };
 }
 
@@ -2564,6 +2829,11 @@ function buildView(sizeKey) {
     labelGap: state.logoLabelSpacing[key],
     imageWidth: state.imageWidth ? state.imageWidth[key] : null,
     objectGaps: objectGapsForSize(key),
+    quote: state.quote || "",
+    attribution: state.attribution || "",
+    showQuoteMarks: state.showQuoteMarks !== false,
+    headshot: state.headshotImg || null,
+    headshotSize: state.headshotSize ? state.headshotSize[key] : null,
   };
 }
 
@@ -2575,6 +2845,7 @@ function designedLabelGap(sizeKey) {
     || state.format === "video"
     || state.format === "image"
     || state.format === "youtube"
+    || state.format === "quote"
     || (state.format === "announcement" && key === "landscape");
   const view = buildView(key);
   if (fixed) return gapFor(view).logo;
@@ -2610,6 +2881,12 @@ function renderNow() {
       const rounded = clamp(Math.round(applied), SETTINGS.objectGaps.min, SETTINGS.objectGaps.max);
       if (Math.abs(stored - rounded) >= 2) state.objectGaps[key][state.size] = rounded;
     });
+  }
+  if (state.format === "quote" && state.headshotImg && state.headshotSize && lastLayout && Number.isFinite(lastLayout.headshotLimit)) {
+    const applied = lastLayout.headshotLimit;
+    const limits = quoteHeadshotLimits(state.size);
+    const requested = state.headshotSize[state.size] == null ? limits.def : state.headshotSize[state.size];
+    if (requested - applied >= 2) state.headshotSize[state.size] = applied;
   }
   fitPreview();
   showWarnings(lastLayout.warnings || []);
@@ -2699,6 +2976,15 @@ function updateOutputs() {
   spacing.max = String(sliderMax);
   spacingOut.textContent = shown + " px";
   spacing.value = String(shown);
+  if (state.format === "quote" && lastLayout && Number.isFinite(lastLayout.quoteSizeLimit)) {
+    const quoteMax = Math.max(8, lastLayout.quoteSizeLimit);
+    const quoteRange = headlineRange("quote", state.size);
+    const quoteShown = Math.min(state.headlineSize, quoteMax);
+    $("headlineSize").min = String(Math.min(quoteRange.min, quoteMax));
+    $("headlineSize").max = String(quoteMax);
+    $("headlineSize").value = String(quoteShown);
+    $("headlineSizeOut").textContent = Math.round(quoteShown) + " px";
+  }
   const jpeg = $("jpegQuality");
   const jpegOut = $("jpegQualityOut");
   if (jpeg && jpegOut) {
@@ -2712,6 +2998,26 @@ function updateOutputs() {
   }
   updateGapControls();
   updateImageWidth();
+  updateHeadshotSize();
+}
+
+function updateHeadshotSize() {
+  const wrap = $("headshotSizeField");
+  const input = $("headshotSize");
+  const output = $("headshotSizeOut");
+  if (!wrap || !input || !output) return;
+  const show = state.format === "quote";
+  wrap.hidden = !show;
+  if (!show) return;
+  const limits = quoteHeadshotLimits(state.size);
+  const stored = state.headshotSize ? state.headshotSize[state.size] : null;
+  const shown = state.headshotImg && lastLayout && Number.isFinite(lastLayout.headshotLimit)
+    ? lastLayout.headshotLimit
+    : (stored == null ? limits.def : stored);
+  input.min = String(limits.min);
+  input.max = String(limits.max);
+  input.value = String(clamp(shown, limits.min, limits.max));
+  output.textContent = clamp(shown, limits.min, limits.max) + " px";
 }
 
 function updateImageWidth() {
@@ -2811,6 +3117,13 @@ function loadSample(format, sizeKey) {
   state.supportSize = SETTINGS.sizes[state.size].support.def;
   state.showDuration = Boolean(sample.showDuration);
   state.duration = sample.duration || "";
+  state.quote = sample.quote || "";
+  state.attribution = sample.attribution || "";
+  state.showQuoteMarks = sample.showQuoteMarks !== false;
+  state.headshotData = null;
+  state.headshotImg = null;
+  state.headshotSize = freshSizeMap();
+  if ($("headshotFile")) $("headshotFile").value = "";
   state.logoLabelSpacing = freshLabelSpacing();
   state.imageWidth = freshSizeMap();
   state.objectGaps = freshObjectGaps();
@@ -2886,6 +3199,17 @@ function syncUI() {
   if ($("videoField")) $("videoField").hidden = !spec.video;
   if ($("fadeField")) $("fadeField").hidden = Boolean(spec.image);
   if ($("imageSizeField")) $("imageSizeField").hidden = !spec.image;
+  if ($("quoteField")) $("quoteField").hidden = !spec.quote;
+  if ($("headshotField")) $("headshotField").hidden = !spec.quote;
+  if ($("seriesField")) $("seriesField").hidden = Boolean(spec.quote);
+  if ($("supportSizeField")) $("supportSizeField").hidden = Boolean(spec.quote);
+  if ($("quote")) $("quote").value = state.quote || "";
+  if ($("attribution")) $("attribution").value = state.attribution || "";
+  if ($("showQuoteMarks")) $("showQuoteMarks").checked = state.showQuoteMarks !== false;
+  const spacingLabel = document.querySelector("label[for='logoLabelSpacing']");
+  if (spacingLabel && spacingLabel.firstChild) {
+    spacingLabel.firstChild.textContent = spec.quote ? "Logo To Quote " : "Logo To Label Spacing ";
+  }
   if ($("removePhoto")) {
     $("removePhoto").textContent = spec.youtubeThumb ? "Remove photo" : spec.image ? "Remove image" : spec.video ? "Use the YouTube thumbnail" : "Use the default photo";
   }
@@ -2948,7 +3272,18 @@ function readForm(event) {
       }
     }
   }
-  if (target && target.id === "imageWidth" && state.imageWidth) {
+    if (target && target.id === "headshotSize" && state.headshotSize) {
+      const raw = String(target.value).trim();
+      if (raw !== "") {
+        const n = Math.round(Number(raw));
+        if (Number.isFinite(n)) {
+          const limits = quoteHeadshotLimits(state.size);
+          const clamped = clamp(n, limits.min, limits.max);
+          state.headshotSize[state.size] = Math.abs(clamped - limits.def) <= 1 ? null : clamped;
+        }
+      }
+    }
+    if (target && target.id === "imageWidth" && state.imageWidth) {
     const raw = String(target.value).trim();
     if (raw !== "") {
       const n = Math.round(Number(raw));
@@ -2984,6 +3319,9 @@ function readForm(event) {
   }));
   if ($("showDuration")) state.showDuration = $("showDuration").checked;
   if ($("duration")) state.duration = $("duration").value;
+  if ($("quote")) state.quote = $("quote").value;
+  if ($("attribution")) state.attribution = $("attribution").value;
+  if ($("showQuoteMarks")) state.showQuoteMarks = $("showQuoteMarks").checked;
   if ($("youtubeUrl") && $("youtubeUrl").value !== state.youtubeUrl) {
     setYouTubeLink($("youtubeUrl").value, { caption: true });
   }
@@ -3039,6 +3377,11 @@ function snapshot() {
     imageWidth: normalizeSizeMap(state.imageWidth, { min: SETTINGS.imageCard.minWidth, max: SETTINGS.imageCard.maxWidth }),
     objectGaps: normalizeObjectGaps(state.objectGaps),
     jpegQuality: normalizeJpegQuality(state.jpegQuality),
+    quote: state.quote || "",
+    attribution: state.attribution || "",
+    showQuoteMarks: state.showQuoteMarks !== false,
+    headshotData: state.headshotData || null,
+    headshotSize: normalizeHeadshotSize(state.headshotSize),
   };
 }
 
@@ -3107,9 +3450,15 @@ async function saveDesign(name, design) {
   const copy = design || snapshot();
   const photo = await photoForStorage(copy.photoData);
   copy.photoData = photo.data;
+  const shot = await photoForStorage(copy.headshotData);
+  copy.headshotData = shot.data;
   if (photo.dropped) {
     copy.useDefaultPhoto = true;
-    $("libraryStatus").textContent = "The photo is too large to store in this browser after compression. The design was saved without it.";
+    $("libraryStatus").textContent = shot.dropped
+      ? "The photo and the headshot are too large to store in this browser after compression. The design was saved without them."
+      : "The photo is too large to store in this browser after compression. The design was saved without it.";
+  } else if (shot.dropped) {
+    $("libraryStatus").textContent = "The headshot is too large to store in this browser after compression. The design was saved without it.";
   } else {
     $("libraryStatus").textContent = "Saved.";
   }
@@ -3132,6 +3481,12 @@ async function applyDesign(design) {
   next.imageWidth = normalizeSizeMap(design && design.imageWidth, { min: SETTINGS.imageCard.minWidth, max: SETTINGS.imageCard.maxWidth });
   next.objectGaps = normalizeObjectGaps(design && design.objectGaps);
   next.jpegQuality = normalizeJpegQuality(design && design.jpegQuality);
+  next.quote = typeof (design && design.quote) === "string" ? design.quote : "";
+  next.attribution = typeof (design && design.attribution) === "string" ? design.attribution : "";
+  next.showQuoteMarks = !design || design.showQuoteMarks !== false;
+  next.headshotData = typeof (design && design.headshotData) === "string" ? design.headshotData : null;
+  next.headshotImg = null;
+  next.headshotSize = normalizeHeadshotSize(design && design.headshotSize);
   next.steps = (design.steps || next.steps).map((step) => ({ ...step }));
   next.photoImg = null;
   next.youtubeUrl = typeof design.youtubeUrl === "string" ? design.youtubeUrl : "";
@@ -3151,6 +3506,14 @@ async function applyDesign(design) {
   } else {
     next.useDefaultPhoto = true;
     next.photoData = null;
+  }
+  if (next.headshotData) {
+    try {
+      next.headshotImg = await loadImage(next.headshotData);
+    } catch (err) {
+      next.headshotData = null;
+      next.headshotImg = null;
+    }
   }
   const pendingLink = next.youtubeUrl;
   next.youtubeUrl = "";
@@ -3362,7 +3725,7 @@ function bindUI() {
     btn.addEventListener("click", () => onSize(btn.dataset.size));
   });
   document.querySelector(".panel").addEventListener("input", (event) => {
-    if (event.target.id === "photoFile" || event.target.id === "importJson" || event.target.id === "designName") return;
+    if (event.target.id === "photoFile" || event.target.id === "headshotFile" || event.target.id === "importJson" || event.target.id === "designName") return;
     if (event.target.id === "jpegQuality") {
       state.jpegQuality = normalizeJpegQuality(event.target.value);
       if ($("jpegQualityOut")) $("jpegQualityOut").textContent = state.jpegQuality.toFixed(2);
@@ -3393,6 +3756,25 @@ function bindUI() {
     state.photoData = await compressImage(data, edge, quality);
     state.photoImg = await loadImage(state.photoData);
     state.useDefaultPhoto = false;
+    renderNow();
+  });
+  $("headshotFile").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    state.headshotData = await compressImage(data, 800, 0.9);
+    state.headshotImg = await loadImage(state.headshotData);
+    renderNow();
+  });
+  $("removeHeadshot").addEventListener("click", () => {
+    state.headshotData = null;
+    state.headshotImg = null;
+    if ($("headshotFile")) $("headshotFile").value = "";
     renderNow();
   });
   $("removePhoto").addEventListener("click", () => {

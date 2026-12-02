@@ -29,6 +29,7 @@
           <button type="button" data-format="video" aria-pressed="false"><span>06</span> Video</button>
           <button type="button" data-format="image" aria-pressed="false"><span>07</span> Image</button>
           <button type="button" data-format="youtube" aria-pressed="false"><span>08</span> YouTube</button>
+          <button type="button" data-format="quote" aria-pressed="false"><span>09</span> Quote</button>
         </div>
       </section>
 
@@ -53,11 +54,13 @@
 
       <section>
         <h2>Copy</h2>
-        <label for="seriesPreset">Series</label>
-        <select id="seriesPreset"></select>
-        <label for="series">Series label</label>
-        <input id="series" maxlength="36" autocomplete="off">
-        <p class="hint">One to three words. The image shows this in uppercase.</p>
+        <div id="seriesField">
+          <label for="seriesPreset">Series</label>
+          <select id="seriesPreset"></select>
+          <label for="series">Series label</label>
+          <input id="series" maxlength="36" autocomplete="off">
+          <p class="hint">One to three words. The image shows this in uppercase.</p>
+        </div>
 
         <div id="headlineField">
           <label for="headline">Headline</label>
@@ -138,6 +141,19 @@
           </div>
         </div>
 
+        <div id="quoteField" hidden>
+          <label for="quote">Quote</label>
+          <textarea id="quote" rows="8" maxlength="2000"></textarea>
+          <p class="hint">A long quote, about 300 to 600 characters. It wraps and shrinks to stay inside the margins.</p>
+          <label for="attribution">Attribution</label>
+          <input id="attribution" maxlength="160" autocomplete="off" placeholder="- Name, Title, Company">
+          <p class="hint">Leave this blank to hide the line.</p>
+          <label class="check" for="showQuoteMarks">
+            <input id="showQuoteMarks" type="checkbox" checked>
+            Show Quotation Marks
+          </label>
+        </div>
+
         <button type="button" id="restoreSample" class="ghost">Restore sample copy</button>
       </section>
 
@@ -162,6 +178,18 @@
           <input id="fade" type="range" min="0" max="100" value="70">
         </div>
         <p id="photoNote" class="note" hidden></p>
+      </section>
+
+      <section id="headshotField" hidden>
+        <h2>Headshot</h2>
+        <label for="headshotFile">Upload</label>
+        <input id="headshotFile" type="file" accept="image/png,image/jpeg,image/webp">
+        <button type="button" id="removeHeadshot" class="ghost">Remove Headshot</button>
+        <div id="headshotSizeField">
+          <label for="headshotSize">Headshot Size <output id="headshotSizeOut"></output></label>
+          <input id="headshotSize" type="range" min="80" max="220" value="112">
+          <p class="hint">A circular crop beside the attribution. Nothing is drawn until a photo is uploaded.</p>
+        </div>
       </section>
 
       <div id="warnings" role="status" aria-live="polite"></div>
