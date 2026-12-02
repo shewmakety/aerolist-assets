@@ -2513,6 +2513,7 @@ function quoteOpenPlan(ctx, size, marginX) {
   const ascent = probe.actualBoundingBoxAscent || mark.markSize * 0.8;
   const descent = probe.actualBoundingBoxDescent || mark.markSize * 0.22;
   const rise = Math.max(0, ascent - body.baselineFromTop);
+  ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
   return {
     mark,
     openW,
@@ -2568,6 +2569,7 @@ function quoteClosePlan(ctx, lines, size, maxW) {
   const inline = Boolean(last) && lastIndent + last.width + gap + closeW <= maxW + 0.5;
   const descent = probe.actualBoundingBoxDescent || mark.markSize * 0.22;
   const ascent = probe.actualBoundingBoxAscent || mark.markSize * 0.8;
+  ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
   let extra = 0;
   if (last && !inline) extra = body.lineH;
   else if (last && inline) {
@@ -2583,6 +2585,7 @@ function fitQuoteText(ctx, text, maxW, room, pref, min, marks, marginX) {
   const measure = (size) => {
     ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
     const open = marks ? quoteOpenPlan(ctx, size, marginX) : null;
+    ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
     const lines = wrapQuote(ctx, clean, maxW, 0, open && !open.hanging ? open.indent : 0);
     const close = marks ? quoteClosePlan(ctx, lines, size, maxW) : null;
     const rise = open ? open.rise : 0;

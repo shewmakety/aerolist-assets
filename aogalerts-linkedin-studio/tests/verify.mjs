@@ -1216,6 +1216,7 @@ const quoteBreaks = await page.evaluate(() => {
   const sampleClose = sample.quoteClose;
   const sampleOpen = sample.quoteOpen;
   const sampleLines = textLines(sample).filter((box) => box.text);
+  const sampleLast = sampleLines[sampleLines.length - 1];
   const columnRight = sample.width - sample.marginX;
   const crlf = setQuote("Hello\r\n\r\nWorld");
   const stored = window.AOG.getState().quote;
@@ -1248,9 +1249,16 @@ const quoteBreaks = await page.evaluate(() => {
     const bottom = Math.max(...quote.map((box) => box.y + box.h));
     const safe = layout.height - layout.rail - layout.marginBottom;
     const close = layout.quoteClose;
+    const textLinesHere = textLines(layout).filter((box) => box.text);
+    const lastLine = textLinesHere[textLinesHere.length - 1];
+    const lastRight = lastLine ? lastLine.x + lastLine.w : 0;
     sized[size] = {
       overflow: bottom > safe + 0.75 || (attr && close && close.y + close.h > attr.y + 0.75),
       outside: close && (close.x < layout.marginX - 0.5 || close.x + close.w > layout.width - layout.marginX + 0.5),
+      lines: textLinesHere.map((box) => box.text),
+      closeGap: close && lastLine ? close.x - lastRight : null,
+      gap: close && close.gap,
+      inline: close && close.inline,
       png: document.getElementById("preview").toDataURL("image/png"),
     };
   }
@@ -1280,6 +1288,7 @@ const quoteBreaks = await page.evaluate(() => {
     sampleOpen,
     sampleLineX: sampleLines.map((box) => box.x),
     firstLine: sampleLines[0],
+    sampleLastRight: sampleLast ? sampleLast.x + sampleLast.w : 0,
     columnRight,
     marginX: sample.marginX,
     wrapped,
@@ -1311,11 +1320,18 @@ check(Math.abs(quoteBreaks.fallback.firstX - (quoteBreaks.marginX + quoteBreaks.
 check(Math.abs(quoteBreaks.fallback.secondX - quoteBreaks.marginX) < 1.5, "the second line did not stay at the text column");
 check(quoteBreaks.marksOff.open === false && quoteBreaks.marksOff.close === false, "turning quotation marks off still drew them");
 check(quoteBreaks.sampleClose && quoteBreaks.sampleClose.inline, "closing mark did not sit on the last line");
-check(Math.abs(quoteBreaks.sampleClose.x - (quoteBreaks.sampleClose.lastRight + quoteBreaks.sampleClose.gap)) < 1.5, `closing mark gap ${quoteBreaks.sampleClose.x - quoteBreaks.sampleClose.lastRight}`);
+check(Math.abs(quoteBreaks.sampleClose.x - (quoteBreaks.sampleLastRight + quoteBreaks.sampleClose.gap)) < 1.5, `closing mark is ${quoteBreaks.sampleClose.x - quoteBreaks.sampleLastRight}px after the last line, gap is ${quoteBreaks.sampleClose.gap}`);
 check(quoteBreaks.sampleClose.x + quoteBreaks.sampleClose.w <= quoteBreaks.columnRight + 0.5, "closing mark crosses the text column");
 check(quoteBreaks.wrapped && Math.abs(quoteBreaks.wrapped.x - quoteBreaks.marginX) < 1.5 && quoteBreaks.wrapped.inline === false, "a full last line did not wrap the closing mark to the left");
 for (const size of ["landscape", "square", "portrait"]) {
-  check(!quoteBreaks.sized[size].overflow && !quoteBreaks.sized[size].outside, `${size} broken quote overflows`);
+  const row = quoteBreaks.sized[size];
+  check(!row.overflow && !row.outside, `${size} broken quote overflows`);
+  if (size === "landscape") {
+    const sentence = "Getting that aircraft moving again starts with knowing who can help.";
+    check(row.lines.includes(sentence), `1200x628 paragraph wrapped early: ${row.lines.join(" / ")}`);
+  }
+  if (row.inline) check(Math.abs(row.closeGap - row.gap) < 1.5, `${size} closing mark is ${row.closeGap}px after the last line, gap is ${row.gap}`);
+  else check(row.closeGap < 0, `${size} closing mark did not wrap to the next line`);
 }
 await writeFile("/opt/cursor/artifacts/quote-close-after-1200x628.png", Buffer.from(quoteBreaks.afterPng.split(",")[1], "base64"));
 await writeFile("/opt/cursor/artifacts/quote-breaks-1200x628.png", Buffer.from(quoteBreaks.sized.landscape.png.split(",")[1], "base64"));
