@@ -173,10 +173,13 @@ const SETTINGS = {
   },
   // Enter starts a new line. A blank line is a double Enter.
   // A longer run is drawn as maxBlankLines. closeGap is the space
-  // after the last word, as a share of the quotation mark size.
+  // beside a quotation mark, as a share of the mark size.
+  // The opening mark hangs in the left margin unless that would put it
+  // closer to the canvas edge than hangInset.
   quoteText: {
     maxBlankLines: 2,
     closeGap: 0.28,
+    hangInset: 8,
   },
   // Image card width, in px at that canvas size. null keeps the designed width.
   // The live maximum is the smaller of maxWidth, the safe area, and the room
@@ -1128,7 +1131,8 @@ function drawLines(ctx, layout, x, y, opt) {
   layout.lines.forEach((line, index) => {
     const top = y + index * lineHeight;
     const baseline = top + baselineFromTop;
-    let cx = x;
+    const indent = line.indent || 0;
+    let cx = x + indent;
     line.words.forEach((word, wi) => {
       if (wi > 0) cx += trackingPx + space + trackingPx;
       ctx.fillStyle = word.highlight ? opt.highlight : opt.color;
@@ -1144,7 +1148,7 @@ function drawLines(ctx, layout, x, y, opt) {
       weight: opt.weight,
       size: layout.size,
       trackingEm: opt.trackingEm,
-      x,
+      x: x + indent,
       y: top,
       w: line.width,
       h: lineHeight,
@@ -2456,22 +2460,33 @@ function normalizeQuoteText(text) {
   return normalized.replace(new RegExp(`\\n{${blanks + 2},}`, "g"), "\n".repeat(blanks + 1));
 }
 
-function wrapQuote(ctx, text, maxWidth, trackingPx) {
+function wrapQuoteParagraph(ctx, words, maxWidth, trackingPx) {
+  const maxLines = 18;
+  const greedy = greedyWrap(ctx, words, maxWidth, trackingPx);
+  if (greedy.length <= 1 || greedy.length > maxLines) return greedy;
+  return balanceWrap(ctx, words, maxWidth, trackingPx, greedy.length);
+}
+
+function wrapQuote(ctx, text, maxWidth, trackingPx, firstIndent) {
   const clean = normalizeQuoteText(text);
   if (!clean) return [];
-  const maxLines = 18;
   const lines = [];
+  let indent = firstIndent || 0;
   clean.split("\n").forEach((part) => {
     const words = tokenize(part).filter((token) => !token.break);
     if (!words.length) {
       lines.push({ words: [], width: 0, blank: true });
       return;
     }
-    const greedy = greedyWrap(ctx, words, maxWidth, trackingPx);
-    const wrapped = greedy.length <= 1 || greedy.length > maxLines
-      ? greedy
-      : balanceWrap(ctx, words, maxWidth, trackingPx, greedy.length);
-    lines.push(...wrapped);
+    if (indent) {
+      const first = takeQuoteFirstLine(ctx, words, Math.max(8, maxWidth - indent), trackingPx);
+      first.line.indent = indent;
+      lines.push(first.line);
+      indent = 0;
+      if (first.rest.length) lines.push(...wrapQuoteParagraph(ctx, first.rest, maxWidth, trackingPx));
+      return;
+    }
+    lines.push(...wrapQuoteParagraph(ctx, words, maxWidth, trackingPx));
   });
   return lines;
 }
@@ -2484,6 +2499,55 @@ function quoteBodyMetrics(ctx, size) {
   const descent = probe.actualBoundingBoxDescent || size * 0.22;
   const baselineFromTop = ascent + Math.max(0, (lineH - ascent - descent) / 2);
   return { lineH, baselineFromTop };
+}
+
+function quoteOpenPlan(ctx, size, marginX) {
+  const mark = quoteMarkMetrics(size);
+  const body = quoteBodyMetrics(ctx, size);
+  ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
+  const probe = ctx.measureText("\u201C");
+  const openW = probe.width;
+  const gap = Math.round(mark.markSize * SETTINGS.quoteText.closeGap);
+  const hangX = marginX - gap - openW;
+  const hanging = hangX >= SETTINGS.quoteText.hangInset;
+  const ascent = probe.actualBoundingBoxAscent || mark.markSize * 0.8;
+  const descent = probe.actualBoundingBoxDescent || mark.markSize * 0.22;
+  const rise = Math.max(0, ascent - body.baselineFromTop);
+  ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
+  return {
+    mark,
+    openW,
+    gap,
+    hanging,
+    hangX,
+    ascent,
+    descent,
+    rise,
+    indent: hanging ? 0 : openW + gap,
+    body,
+  };
+}
+
+function takeQuoteFirstLine(ctx, words, maxWidth, trackingPx) {
+  const current = [];
+  let index = 0;
+  while (index < words.length) {
+    const pieces = takeParts(ctx, words[index], maxWidth, trackingPx);
+    let used = 0;
+    for (const part of pieces) {
+      if (current.length && lineWidth(ctx, current.concat([part]), trackingPx) > maxWidth) {
+        const rest = [];
+        const leftover = pieces.slice(used).map((piece) => piece.text).join("");
+        if (leftover) rest.push({ text: leftover, highlight: words[index].highlight });
+        rest.push(...words.slice(index + 1));
+        return { line: { words: current, width: lineWidth(ctx, current, trackingPx) }, rest };
+      }
+      current.push(part);
+      used += 1;
+    }
+    index += 1;
+  }
+  return { line: { words: current, width: lineWidth(ctx, current, trackingPx) }, rest: [] };
 }
 
 function quoteClosePlan(ctx, lines, size, maxW) {
@@ -2501,9 +2565,11 @@ function quoteClosePlan(ctx, lines, size, maxW) {
     }
   }
   const last = lastIndex >= 0 ? lines[lastIndex] : null;
-  const inline = Boolean(last) && last.width + gap + closeW <= maxW + 0.5;
+  const lastIndent = last && last.indent ? last.indent : 0;
+  const inline = Boolean(last) && lastIndent + last.width + gap + closeW <= maxW + 0.5;
   const descent = probe.actualBoundingBoxDescent || mark.markSize * 0.22;
   const ascent = probe.actualBoundingBoxAscent || mark.markSize * 0.8;
+  ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
   let extra = 0;
   if (last && !inline) extra = body.lineH;
   else if (last && inline) {
@@ -2513,35 +2579,49 @@ function quoteClosePlan(ctx, lines, size, maxW) {
   return { mark, closeW, gap, lastIndex, inline, extra, ascent, descent, body };
 }
 
-function fitQuoteText(ctx, text, maxW, room, pref, min, marks) {
+function fitQuoteText(ctx, text, maxW, room, pref, min, marks, marginX) {
   const clean = normalizeQuoteText(text);
-  if (!clean) return { size: pref, lines: [], textH: 0, markH: 0, height: 0, belowMin: false, truncated: false, close: null };
+  if (!clean) return { size: pref, lines: [], textH: 0, markH: 0, height: 0, belowMin: false, truncated: false, close: null, open: null };
+  const measure = (size) => {
+    ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
+    const open = marks ? quoteOpenPlan(ctx, size, marginX) : null;
+    ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
+    const lines = wrapQuote(ctx, clean, maxW, 0, open && !open.hanging ? open.indent : 0);
+    const close = marks ? quoteClosePlan(ctx, lines, size, maxW) : null;
+    const rise = open ? open.rise : 0;
+    const textH = lines.length * size * 1.36 + (close ? close.extra : 0);
+    const tooWide = lines.some((line) => (line.indent || 0) + line.width > maxW + 0.75);
+    const tooTall = textH + rise > room + 0.75;
+    return { open, lines, close, rise, textH, tooWide, tooTall };
+  };
   let size = Math.round(pref);
   while (size >= 8) {
-    ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
-    const lines = wrapQuote(ctx, clean, maxW, 0);
-    const close = marks ? quoteClosePlan(ctx, lines, size, maxW) : null;
-    const openH = marks ? quoteMarkMetrics(size).openH : 0;
-    const textH = lines.length * size * 1.36 + (close ? close.extra : 0);
-    const tooWide = lines.some((line) => line.width > maxW + 0.75);
-    const tooTall = textH + openH > room + 0.75;
-    if (!tooWide && !tooTall) {
-      return { size, lines, textH, markH: openH, height: textH + openH, belowMin: size < min, truncated: false, close };
+    const placed = measure(size);
+    if (!placed.tooWide && !placed.tooTall) {
+      return {
+        size,
+        lines: placed.lines,
+        textH: placed.textH,
+        markH: placed.rise,
+        height: placed.textH + placed.rise,
+        belowMin: size < min,
+        truncated: false,
+        close: placed.close,
+        open: placed.open,
+      };
     }
     size -= 1;
   }
-  const openH = marks ? quoteMarkMetrics(8).openH : 0;
-  ctx.font = `500 8px ${SETTINGS.fonts.family}`;
-  let lines = wrapQuote(ctx, clean, maxW, 0);
+  const placed = measure(8);
   const lineH = 8 * 1.36;
+  const extra = placed.close ? placed.close.extra : 0;
+  const rise = placed.open ? placed.open.rise : 0;
+  const maxCount = Math.max(1, Math.floor(Math.max(12, room - rise - extra) / lineH));
+  const truncated = placed.lines.length > maxCount;
+  const lines = truncated ? placed.lines.slice(0, maxCount) : placed.lines;
   const close = marks ? quoteClosePlan(ctx, lines, 8, maxW) : null;
-  const extra = close ? close.extra : 0;
-  const maxCount = Math.max(1, Math.floor(Math.max(12, room - openH - extra) / lineH));
-  const truncated = lines.length > maxCount;
-  if (truncated) lines = lines.slice(0, maxCount);
-  const fittedClose = marks ? quoteClosePlan(ctx, lines, 8, maxW) : null;
-  const textH = lines.length * lineH + (fittedClose ? fittedClose.extra : 0);
-  return { size: 8, lines, textH, markH: openH, height: textH + openH, belowMin: true, truncated, close: fittedClose };
+  const textH = lines.length * lineH + (close ? close.extra : 0);
+  return { size: 8, lines, textH, markH: rise, height: textH + rise, belowMin: true, truncated, close, open: placed.open };
 }
 
 function paintQuote(ctx, view, theme, out) {
@@ -2581,7 +2661,7 @@ function paintQuote(ctx, view, theme, out) {
   const fitAt = (dia, pref) => {
     const row = rowFor(dia);
     const room = Math.max(20, safeBottom - top - (rowWanted ? attrGap + row.height : 0));
-    return { row, room, fit: fitQuoteText(ctx, quoteText, maxW, room, pref, range.min, marks) };
+    return { row, room, fit: fitQuoteText(ctx, quoteText, maxW, room, pref, range.min, marks, S.marginX) };
   };
 
   if (shot) {
@@ -2601,18 +2681,8 @@ function paintQuote(ctx, view, theme, out) {
   }
   if (fit.truncated) out.warnings.push("Quote was shortened to stay inside the margins.");
 
-  let cursor = top;
+  let cursor = top + (fit.open ? fit.open.rise : 0);
   if (marks && fit.lines.length) {
-    const mark = quoteMarkMetrics(fit.size);
-    ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
-    ctx.fillStyle = SETTINGS.brand.red;
-    ctx.textBaseline = "top";
-    ctx.textAlign = "left";
-    const open = "\u201C";
-    const openW = ctx.measureText(open).width;
-    ctx.fillText(open, x, cursor);
-    out.boxes.push({ id: "quote", role: "text", x, y: cursor, w: openW, h: mark.openH });
-    cursor += mark.openH;
     const textTop = cursor;
     const drawn = drawLines(ctx, { size: fit.size, lines: fit.lines, height: fit.textH }, x, cursor, {
       weight: 500,
@@ -2624,12 +2694,40 @@ function paintQuote(ctx, view, theme, out) {
       out,
     });
     cursor = drawn.bottom;
+    const opening = fit.open;
+    if (opening) {
+      const firstIndex = fit.lines.findIndex((line) => line.words && line.words.length);
+      if (firstIndex >= 0) {
+        const lineH = fit.size * 1.36;
+        const lineTop = textTop + firstIndex * lineH;
+        const baseline = lineTop + opening.body.baselineFromTop;
+        const markX = opening.hanging ? opening.hangX : x;
+        ctx.font = `800 ${opening.mark.markSize}px ${SETTINGS.fonts.family}`;
+        ctx.fillStyle = SETTINGS.brand.red;
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillText("\u201C", markX, baseline);
+        const markTop = baseline - opening.ascent;
+        const markBottom = baseline + opening.descent;
+        out.boxes.push({ id: "quote", role: "text", x: markX, y: markTop, w: opening.openW, h: Math.max(1, markBottom - markTop) });
+        cursor = Math.max(cursor, markBottom);
+        out.quoteOpen = {
+          x: markX,
+          y: markTop,
+          w: opening.openW,
+          h: Math.max(1, markBottom - markTop),
+          gap: opening.gap,
+          hanging: opening.hanging,
+        };
+      }
+    }
     const plan = fit.close;
     if (plan && plan.lastIndex >= 0) {
       const lineH = fit.size * 1.36;
       const lineTop = plan.inline ? textTop + plan.lastIndex * lineH : drawn.bottom;
       const baseline = lineTop + plan.body.baselineFromTop;
-      const markX = plan.inline ? x + fit.lines[plan.lastIndex].width + plan.gap : x;
+      const lastLine = fit.lines[plan.lastIndex];
+      const markX = plan.inline ? x + (lastLine.indent || 0) + lastLine.width + plan.gap : x;
       ctx.font = `800 ${plan.mark.markSize}px ${SETTINGS.fonts.family}`;
       ctx.fillStyle = SETTINGS.brand.red;
       ctx.textBaseline = "alphabetic";
@@ -2646,7 +2744,7 @@ function paintQuote(ctx, view, theme, out) {
         h: Math.max(1, markBottom - markTop),
         inline: plan.inline,
         gap: plan.gap,
-        lastRight: x + fit.lines[plan.lastIndex].width,
+        lastRight: x + (fit.lines[plan.lastIndex].indent || 0) + fit.lines[plan.lastIndex].width,
       };
     }
   } else if (fit.lines.length) {
@@ -2807,6 +2905,7 @@ function paintFrame(canvas, view) {
     headshotLimit: out.headshotLimit || null,
     headshotShown: Boolean(out.headshotShown),
     quoteClose: out.quoteClose || null,
+    quoteOpen: out.quoteOpen || null,
   };
 }
 
