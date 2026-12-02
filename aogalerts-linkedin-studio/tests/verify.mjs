@@ -1214,6 +1214,8 @@ const quoteBreaks = await page.evaluate(() => {
   window.AOG.loadSample("quote", "landscape");
   const sample = window.AOG.getLayout();
   const sampleClose = sample.quoteClose;
+  const sampleOpen = sample.quoteOpen;
+  const sampleLines = textLines(sample).filter((box) => box.text);
   const columnRight = sample.width - sample.marginX;
   const crlf = setQuote("Hello\r\n\r\nWorld");
   const stored = window.AOG.getState().quote;
@@ -1252,6 +1254,19 @@ const quoteBreaks = await page.evaluate(() => {
       png: document.getElementById("preview").toDataURL("image/png"),
     };
   }
+  const savedInset = window.AOG.SETTINGS.quoteText.hangInset;
+  window.AOG.SETTINGS.quoteText.hangInset = 10000;
+  window.AOG.loadSample("quote", "landscape");
+  const fallback = window.AOG.getLayout();
+  const fallbackLines = textLines(fallback).filter((box) => box.text);
+  window.AOG.SETTINGS.quoteText.hangInset = savedInset;
+  const marksOff = (() => {
+    window.AOG.loadSample("quote", "landscape");
+    const box = document.getElementById("showQuoteMarks");
+    box.checked = false;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return window.AOG.getLayout();
+  })();
   window.AOG.loadSample("quote", "landscape");
   return {
     stored,
@@ -1262,11 +1277,23 @@ const quoteBreaks = await page.evaluate(() => {
     trimmedText,
     trimmedBlanks,
     sampleClose,
+    sampleOpen,
+    sampleLineX: sampleLines.map((box) => box.x),
+    firstLine: sampleLines[0],
     columnRight,
     marginX: sample.marginX,
     wrapped,
     sized,
     afterPng: document.getElementById("preview").toDataURL("image/png"),
+    fallback: {
+      hanging: fallback.quoteOpen && fallback.quoteOpen.hanging,
+      openX: fallback.quoteOpen && fallback.quoteOpen.x,
+      openW: fallback.quoteOpen && fallback.quoteOpen.w,
+      gap: fallback.quoteOpen && fallback.quoteOpen.gap,
+      firstX: fallbackLines[0] && fallbackLines[0].x,
+      secondX: fallbackLines[1] && fallbackLines[1].x,
+    },
+    marksOff: { open: Boolean(marksOff.quoteOpen), close: Boolean(marksOff.quoteClose) },
   };
 });
 check(!quoteBreaks.stored.includes("\r") && quoteBreaks.stored.includes("\n\n"), `CRLF was not normalized (${JSON.stringify(quoteBreaks.stored)})`);
@@ -1274,9 +1301,18 @@ check(quoteBreaks.crlfLines[0] === "Hello" && quoteBreaks.crlfLines.filter((text
 check(quoteBreaks.blanks === 1 && quoteBreaks.second === 1, `paragraph gap ${quoteBreaks.blanks}/${quoteBreaks.second}`);
 check(quoteBreaks.cappedBlanks === 2, `blank lines were not capped at 2 (${quoteBreaks.cappedBlanks})`);
 check(quoteBreaks.trimmedText[0] === "Hello" && quoteBreaks.trimmedText[quoteBreaks.trimmedText.length - 1] === "World" && quoteBreaks.trimmedBlanks === 1, `trim changed an internal blank line (${quoteBreaks.trimmedText.join("|")})`);
+check(quoteBreaks.sampleOpen && quoteBreaks.sampleOpen.hanging, "opening mark did not hang in the margin");
+check(quoteBreaks.sampleOpen.x >= 8 && quoteBreaks.sampleOpen.x + quoteBreaks.sampleOpen.w + quoteBreaks.sampleOpen.gap < quoteBreaks.marginX + 1.5, "opening mark is not hanging just before the text");
+check(Math.abs((quoteBreaks.sampleOpen.x + quoteBreaks.sampleOpen.w + quoteBreaks.sampleOpen.gap) - quoteBreaks.marginX) < 1.5, "opening mark gap does not meet the text column");
+check(quoteBreaks.sampleLineX.every((x) => Math.abs(x - quoteBreaks.marginX) < 1.5), "quote lines are not left aligned");
+check(quoteBreaks.sampleOpen.y < quoteBreaks.firstLine.y + quoteBreaks.firstLine.h && quoteBreaks.sampleOpen.y + quoteBreaks.sampleOpen.h > quoteBreaks.firstLine.y, "opening mark is not on the first line");
+check(quoteBreaks.fallback.hanging === false && Math.abs(quoteBreaks.fallback.openX - quoteBreaks.marginX) < 1.5, "a crowded opening mark did not fall back inline");
+check(Math.abs(quoteBreaks.fallback.firstX - (quoteBreaks.marginX + quoteBreaks.fallback.openW + quoteBreaks.fallback.gap)) < 1.5, "the first line was not indented for the opening mark");
+check(Math.abs(quoteBreaks.fallback.secondX - quoteBreaks.marginX) < 1.5, "the second line did not stay at the text column");
+check(quoteBreaks.marksOff.open === false && quoteBreaks.marksOff.close === false, "turning quotation marks off still drew them");
 check(quoteBreaks.sampleClose && quoteBreaks.sampleClose.inline, "closing mark did not sit on the last line");
 check(Math.abs(quoteBreaks.sampleClose.x - (quoteBreaks.sampleClose.lastRight + quoteBreaks.sampleClose.gap)) < 1.5, `closing mark gap ${quoteBreaks.sampleClose.x - quoteBreaks.sampleClose.lastRight}`);
-check(quoteBreaks.sampleClose.x + quoteBreaks.sampleClose.w < quoteBreaks.columnRight - 40, "closing mark is still pinned to the right margin");
+check(quoteBreaks.sampleClose.x + quoteBreaks.sampleClose.w <= quoteBreaks.columnRight + 0.5, "closing mark crosses the text column");
 check(quoteBreaks.wrapped && Math.abs(quoteBreaks.wrapped.x - quoteBreaks.marginX) < 1.5 && quoteBreaks.wrapped.inline === false, "a full last line did not wrap the closing mark to the left");
 for (const size of ["landscape", "square", "portrait"]) {
   check(!quoteBreaks.sized[size].overflow && !quoteBreaks.sized[size].outside, `${size} broken quote overflows`);
