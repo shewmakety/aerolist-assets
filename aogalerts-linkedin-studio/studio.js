@@ -171,6 +171,13 @@ const SETTINGS = {
     portrait: { min: 96, max: 264, def: 160 },
     attribution: { landscape: 18, square: 22, portrait: 22 },
   },
+  // Enter starts a new line. A blank line is a double Enter.
+  // A longer run is drawn as maxBlankLines. closeGap is the space
+  // after the last word, as a share of the quotation mark size.
+  quoteText: {
+    maxBlankLines: 2,
+    closeGap: 0.28,
+  },
   // Image card width, in px at that canvas size. null keeps the designed width.
   // The live maximum is the smaller of maxWidth, the safe area, and the room
   // left after minText. A tall picture lowers the maximum so the card still fits.
@@ -2442,32 +2449,99 @@ function quoteMarkMetrics(size) {
   return { markSize, openH, closeH, markH: openH + closeH };
 }
 
+function normalizeQuoteText(text) {
+  const normalized = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const blanks = SETTINGS.quoteText.maxBlankLines;
+  if (!Number.isFinite(blanks) || blanks < 0) return normalized;
+  return normalized.replace(new RegExp(`\\n{${blanks + 2},}`, "g"), "\n".repeat(blanks + 1));
+}
+
+function wrapQuote(ctx, text, maxWidth, trackingPx) {
+  const clean = normalizeQuoteText(text);
+  if (!clean) return [];
+  const maxLines = 18;
+  const lines = [];
+  clean.split("\n").forEach((part) => {
+    const words = tokenize(part).filter((token) => !token.break);
+    if (!words.length) {
+      lines.push({ words: [], width: 0, blank: true });
+      return;
+    }
+    const greedy = greedyWrap(ctx, words, maxWidth, trackingPx);
+    const wrapped = greedy.length <= 1 || greedy.length > maxLines
+      ? greedy
+      : balanceWrap(ctx, words, maxWidth, trackingPx, greedy.length);
+    lines.push(...wrapped);
+  });
+  return lines;
+}
+
+function quoteBodyMetrics(ctx, size) {
+  const lineH = size * 1.36;
+  ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
+  const probe = ctx.measureText("Hg");
+  const ascent = probe.actualBoundingBoxAscent || size * 0.78;
+  const descent = probe.actualBoundingBoxDescent || size * 0.22;
+  const baselineFromTop = ascent + Math.max(0, (lineH - ascent - descent) / 2);
+  return { lineH, baselineFromTop };
+}
+
+function quoteClosePlan(ctx, lines, size, maxW) {
+  const mark = quoteMarkMetrics(size);
+  const body = quoteBodyMetrics(ctx, size);
+  ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
+  const probe = ctx.measureText("\u201D");
+  const closeW = probe.width;
+  const gap = Math.round(mark.markSize * SETTINGS.quoteText.closeGap);
+  let lastIndex = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].words && lines[i].words.length) {
+      lastIndex = i;
+      break;
+    }
+  }
+  const last = lastIndex >= 0 ? lines[lastIndex] : null;
+  const inline = Boolean(last) && last.width + gap + closeW <= maxW + 0.5;
+  const descent = probe.actualBoundingBoxDescent || mark.markSize * 0.22;
+  const ascent = probe.actualBoundingBoxAscent || mark.markSize * 0.8;
+  let extra = 0;
+  if (last && !inline) extra = body.lineH;
+  else if (last && inline) {
+    const markBottom = body.baselineFromTop + descent;
+    if (markBottom > body.lineH) extra = markBottom - body.lineH;
+  }
+  return { mark, closeW, gap, lastIndex, inline, extra, ascent, descent, body };
+}
+
 function fitQuoteText(ctx, text, maxW, room, pref, min, marks) {
-  const clean = String(text || "").trim();
-  if (!clean) return { size: pref, lines: [], textH: 0, markH: 0, height: 0, belowMin: false, truncated: false };
+  const clean = normalizeQuoteText(text);
+  if (!clean) return { size: pref, lines: [], textH: 0, markH: 0, height: 0, belowMin: false, truncated: false, close: null };
   let size = Math.round(pref);
   while (size >= 8) {
-    const markH = marks ? quoteMarkMetrics(size).markH : 0;
     ctx.font = `500 ${size}px ${SETTINGS.fonts.family}`;
-    const lines = wrapRich(ctx, clean, maxW, 0, 18);
-    const textH = lines.length * size * 1.36;
-    const tooMany = lines.length > 18;
+    const lines = wrapQuote(ctx, clean, maxW, 0);
+    const close = marks ? quoteClosePlan(ctx, lines, size, maxW) : null;
+    const openH = marks ? quoteMarkMetrics(size).openH : 0;
+    const textH = lines.length * size * 1.36 + (close ? close.extra : 0);
     const tooWide = lines.some((line) => line.width > maxW + 0.75);
-    const tooTall = textH + markH > room + 0.75;
-    if (!tooMany && !tooWide && !tooTall) {
-      return { size, lines, textH, markH, height: textH + markH, belowMin: size < min, truncated: false };
+    const tooTall = textH + openH > room + 0.75;
+    if (!tooWide && !tooTall) {
+      return { size, lines, textH, markH: openH, height: textH + openH, belowMin: size < min, truncated: false, close };
     }
     size -= 1;
   }
-  const markH = marks ? quoteMarkMetrics(8).markH : 0;
+  const openH = marks ? quoteMarkMetrics(8).openH : 0;
   ctx.font = `500 8px ${SETTINGS.fonts.family}`;
-  let lines = wrapRich(ctx, clean, maxW, 0, 40);
+  let lines = wrapQuote(ctx, clean, maxW, 0);
   const lineH = 8 * 1.36;
-  const maxCount = Math.max(1, Math.floor(Math.max(12, room - markH) / lineH));
+  const close = marks ? quoteClosePlan(ctx, lines, 8, maxW) : null;
+  const extra = close ? close.extra : 0;
+  const maxCount = Math.max(1, Math.floor(Math.max(12, room - openH - extra) / lineH));
   const truncated = lines.length > maxCount;
   if (truncated) lines = lines.slice(0, maxCount);
-  const textH = lines.length * lineH;
-  return { size: 8, lines, textH, markH, height: textH + markH, belowMin: true, truncated };
+  const fittedClose = marks ? quoteClosePlan(ctx, lines, 8, maxW) : null;
+  const textH = lines.length * lineH + (fittedClose ? fittedClose.extra : 0);
+  return { size: 8, lines, textH, markH: openH, height: textH + openH, belowMin: true, truncated, close: fittedClose };
 }
 
 function paintQuote(ctx, view, theme, out) {
@@ -2481,7 +2555,7 @@ function paintQuote(ctx, view, theme, out) {
   const safeBottom = S.h - S.rail - S.marginBottom;
   const logoGap = view.resolvedLabelGap == null ? gap.logo : view.resolvedLabelGap;
   const top = S.marginTop + S.logo + logoGap;
-  const quoteText = String(view.quote || "").trim();
+  const quoteText = normalizeQuoteText(view.quote);
   const attrText = String(view.attribution || "").trim();
   const shot = view.headshot || null;
   const marks = view.showQuoteMarks !== false && Boolean(quoteText);
@@ -2535,11 +2609,11 @@ function paintQuote(ctx, view, theme, out) {
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     const open = "\u201C";
-    const close = "\u201D";
     const openW = ctx.measureText(open).width;
     ctx.fillText(open, x, cursor);
     out.boxes.push({ id: "quote", role: "text", x, y: cursor, w: openW, h: mark.openH });
     cursor += mark.openH;
+    const textTop = cursor;
     const drawn = drawLines(ctx, { size: fit.size, lines: fit.lines, height: fit.textH }, x, cursor, {
       weight: 500,
       trackingEm: 0,
@@ -2550,13 +2624,31 @@ function paintQuote(ctx, view, theme, out) {
       out,
     });
     cursor = drawn.bottom;
-    const closeW = ctx.measureText(close).width;
-    ctx.font = `800 ${mark.markSize}px ${SETTINGS.fonts.family}`;
-    ctx.fillStyle = SETTINGS.brand.red;
-    ctx.textBaseline = "top";
-    ctx.fillText(close, x + maxW - closeW, cursor);
-    out.boxes.push({ id: "quote", role: "text", x: x + maxW - closeW, y: cursor, w: closeW, h: mark.closeH });
-    cursor += mark.closeH;
+    const plan = fit.close;
+    if (plan && plan.lastIndex >= 0) {
+      const lineH = fit.size * 1.36;
+      const lineTop = plan.inline ? textTop + plan.lastIndex * lineH : drawn.bottom;
+      const baseline = lineTop + plan.body.baselineFromTop;
+      const markX = plan.inline ? x + fit.lines[plan.lastIndex].width + plan.gap : x;
+      ctx.font = `800 ${plan.mark.markSize}px ${SETTINGS.fonts.family}`;
+      ctx.fillStyle = SETTINGS.brand.red;
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
+      ctx.fillText("\u201D", markX, baseline);
+      const markTop = baseline - plan.ascent;
+      const markBottom = baseline + plan.descent;
+      out.boxes.push({ id: "quote", role: "text", x: markX, y: markTop, w: plan.closeW, h: Math.max(1, markBottom - markTop) });
+      cursor = Math.max(cursor, markBottom);
+      out.quoteClose = {
+        x: markX,
+        y: markTop,
+        w: plan.closeW,
+        h: Math.max(1, markBottom - markTop),
+        inline: plan.inline,
+        gap: plan.gap,
+        lastRight: x + fit.lines[plan.lastIndex].width,
+      };
+    }
   } else if (fit.lines.length) {
     const drawn = drawLines(ctx, { size: fit.size, lines: fit.lines, height: fit.textH }, x, cursor, {
       weight: 500,
@@ -2714,6 +2806,7 @@ function paintFrame(canvas, view) {
     quoteSizeLimit: out.quoteSizeLimit || null,
     headshotLimit: out.headshotLimit || null,
     headshotShown: Boolean(out.headshotShown),
+    quoteClose: out.quoteClose || null,
   };
 }
 
@@ -3252,8 +3345,14 @@ function readForm(event) {
   state.caption = $("caption").value;
   const range = headlineRange(state.format, state.size);
   const support = SETTINGS.sizes[state.size].support;
-  state.headlineSize = clamp(Number($("headlineSize").value), range.min, range.max);
-  state.supportSize = clamp(Number($("supportSize").value), support.min, support.max);
+  // The quote slider shows the fitted size, which can be below the requested
+  // size. Only a move of that slider should replace the request.
+  if (!target || target.id === "headlineSize") {
+    state.headlineSize = clamp(Number($("headlineSize").value), range.min, range.max);
+  }
+  if (!target || target.id === "supportSize") {
+    state.supportSize = clamp(Number($("supportSize").value), support.min, support.max);
+  }
   state.photoZoom = clamp(Number($("photoZoom").value) / 100, 1, 2.4);
   state.photoX = clamp(Number($("photoX").value), 0, 100);
   state.photoY = clamp(Number($("photoY").value), 0, 100);
@@ -3319,7 +3418,7 @@ function readForm(event) {
   }));
   if ($("showDuration")) state.showDuration = $("showDuration").checked;
   if ($("duration")) state.duration = $("duration").value;
-  if ($("quote")) state.quote = $("quote").value;
+  if ($("quote")) state.quote = String($("quote").value || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   if ($("attribution")) state.attribution = $("attribution").value;
   if ($("showQuoteMarks")) state.showQuoteMarks = $("showQuoteMarks").checked;
   if ($("youtubeUrl") && $("youtubeUrl").value !== state.youtubeUrl) {
